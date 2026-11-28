@@ -17,6 +17,7 @@
 #pragma once
 
 #include "loom/core/gguf_model.h"
+#include "loom/core/rule_based_phonemizer.h"
 
 #include <cstdint>
 #include <memory>
@@ -58,6 +59,14 @@ public:
     // The language `encode` uses when none is named; empty for every family but supertonic.
     std::string default_lang() const;
 
+    // The rule-based phonemizer a "phonemes" file carries (ADR-145), or false. `lang` is a code from
+    // `loom.text.languages`; empty is the first. Both throw Error for a code the file does not declare,
+    // and for a file without a phonemizer. `phonemize` returns IPA for `encode`, and what the script
+    // could not read, for the host to warn about.
+    bool has_phonemizer() const { return phonemizer_ != nullptr; }
+    RuleBasedPhonemizer::Result phonemize(const std::string& text, const std::string& lang = std::string{}) const;
+    void set_lexicon(const std::string& lang, const std::vector<std::pair<std::string, std::string>>& entries) const;
+
 private:
     Tokenizer();
     bool valid() const;
@@ -78,6 +87,8 @@ private:
     std::unique_ptr<CosyVoice3Vocab> cosyvoice3_;
     std::unique_ptr<KaleTtsVocab> kale_tts_;
     std::unique_ptr<SopranoVocab> soprano_;
+    std::unique_ptr<RuleBasedPhonemizer> phonemizer_;
+    int phonemizer_lang(const std::string& lang) const;
 };
 
 } // namespace loom

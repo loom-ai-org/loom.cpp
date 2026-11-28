@@ -41,6 +41,27 @@ int main() {
     LOOM_CHECK(ph->phonemize("ab", 1).ipa.empty());
 
     LOOM_CHECK_THROWS(ph->phonemize("a", 2), loom::Error);
+
+    // Hosts go through the Tokenizer, by language code; empty is the first language.
+    auto tok = loom::Tokenizer::load(*model);
+    LOOM_CHECK(tok != nullptr && tok->has_phonemizer());
+    LOOM_CHECK(tok->phonemize("ab").ipa == "ɑβ");  // its own state: the overlay set on `ph` is not here
+    LOOM_CHECK(tok->phonemize("ba", "x").ipa == "βɑ");
+    LOOM_CHECK(tok->phonemize("ab", "y").dropped == "ab");
+    LOOM_CHECK(tok->encode(tok->phonemize("ba").ipa) == std::vector<int32_t>({1, 4, 3, 2}));
+    LOOM_CHECK_THROWS(tok->phonemize("a", "z"), loom::Error);
+    tok->set_lexicon("y", {{"ab", "ɑ"}});
+    LOOM_CHECK(tok->phonemize("ab", "y").ipa == "ɑ");
+    // A phonemes voice without the keys has a tokenizer and no phonemizer.
+    auto plain = loom::Tokenizer::load(*load("phoneme_vocab_test.gguf"));
+    LOOM_CHECK(plain != nullptr && !plain->has_phonemizer());
+    LOOM_CHECK_THROWS(plain->phonemize("a"), loom::Error);
+
+    // A result entry that is not a codepoint is refused, not read as U+0000 or wrapped.
+    auto bad = loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_bad_out.gguf"));
+    LOOM_CHECK(bad->phonemize("f", 0).ipa == "a");
+    for (const char* input : {"a", "b", "c", "d", "e"}) LOOM_CHECK_THROWS(bad->phonemize(input, 0), loom::Error);
+    LOOM_CHECK(bad->phonemize("f", 0).ipa == "a");  // the state is still usable after a refusal
     LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_bad_kind.gguf")), loom::LoadError);
     LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_no_entry.gguf")), loom::LoadError);
 

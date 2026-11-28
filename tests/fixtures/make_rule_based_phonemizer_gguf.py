@@ -7,6 +7,9 @@
                                  It also records whether `io`, `os`, `dofile` and `loadfile` are reachable.
   rule_phonemizer_bad_kind.gguf  `loom.phonemizer.kind = "python"`, which load must refuse.
   rule_phonemizer_no_entry.gguf  a script with no `phonemize`, which load must refuse.
+  rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" holds a value that is not a codepoint.
+
+The first file is also a "phonemes" voice vocabulary, so `loom::Tokenizer` loads its phonemizer.
 
 Requires: pip install gguf
 """
@@ -53,6 +56,12 @@ end
 DATA_X = "97=593;98=946;"
 
 
+BAD_OUT = r'''
+local results = {[97] = {-1}, [98] = {97.5}, [99] = {1114112}, [100] = {"97"}, [101] = {55296}}
+function phonemize(cps, lang) return results[cps[1]] or {97} end
+'''
+
+
 def write(path, kind, script, data=True):
     w = GGUFWriter(path, "phonemizer_test")
     w.add_string("loom.phonemizer.kind", kind)
@@ -61,6 +70,12 @@ def write(path, kind, script, data=True):
     w.add_array("loom.text.languages", ["x", "y"])
     if data:
         w.add_string("loom.phonemizer.data.x", DATA_X)
+    w.add_string("tokenizer.ggml.model", "phonemes")
+    w.add_array("tokenizer.ggml.tokens", ["<blank>", "<bos>", "<eos>", "ɑ", "β", "æ"])
+    w.add_int32("tokenizer.ggml.phoneme.bos_id", 1)
+    w.add_int32("tokenizer.ggml.phoneme.eos_id", 2)
+    w.add_int32("tokenizer.ggml.phoneme.blank_id", -1)
+    w.add_bool("tokenizer.ggml.phoneme.interleave_blank", False)
     w.add_tensor("marker", np.zeros(1, dtype=np.float32))
     w.write_header_to_file()
     w.write_kv_data_to_file()
@@ -68,7 +83,8 @@ def write(path, kind, script, data=True):
     w.close()
 
 
-test, bad_kind, no_entry = sys.argv[1:4]
+test, bad_kind, no_entry, bad_out = sys.argv[1:5]
 write(test, "lua", SCRIPT)
 write(bad_kind, "python", SCRIPT)
 write(no_entry, "lua", "function other() end")
+write(bad_out, "lua", BAD_OUT)

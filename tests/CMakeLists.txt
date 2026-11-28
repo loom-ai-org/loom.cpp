@@ -1257,6 +1257,7 @@ add_test(
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_test.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_bad_kind.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_no_entry.gguf
+            ${LOOM_FIXTURE_DIR}/rule_phonemizer_bad_out.gguf
 )
 set_tests_properties(gen_rule_based_phonemizer_gguf_fixture PROPERTIES LABELS ci)
 set_tests_properties(gen_rule_based_phonemizer_gguf_fixture PROPERTIES FIXTURES_SETUP rule_based_phonemizer_gguf_fixture)

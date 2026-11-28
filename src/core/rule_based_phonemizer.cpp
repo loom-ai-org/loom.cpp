@@ -54,8 +54,15 @@ std::string read_codepoints(lua_State* L, int index, const char* what) {
     std::vector<char32_t> cps(lua_objlen(L, index));
     for (size_t i = 0; i < cps.size(); ++i) {
         lua_rawgeti(L, index, static_cast<int>(i + 1));
-        cps[i] = static_cast<char32_t>(lua_tonumber(L, -1));
+        const bool is_number = lua_type(L, -1) == LUA_TNUMBER;
+        const lua_Number value = is_number ? lua_tonumber(L, -1) : 0;
         lua_pop(L, 1);
+        if (!is_number || value != static_cast<lua_Number>(static_cast<long long>(value)) || value < 0 ||
+            value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
+            throw Error(std::string("phonemizer: ") + what + " entry " + std::to_string(i + 1) +
+                        " is not a codepoint (an integer from 0 to U+10FFFF, not a surrogate)");
+        }
+        cps[i] = static_cast<char32_t>(value);
     }
     return utf8_encode(cps);
 }
@@ -125,6 +132,7 @@ void RuleBasedPhonemizer::check_lang(int lang) const {
 
 RuleBasedPhonemizer::Result RuleBasedPhonemizer::phonemize(const std::string& text, int lang) {
     check_lang(lang);
+    const std::lock_guard<std::mutex> lock(mutex_);
     lua_State* L = L_;
     lua_getglobal(L, "phonemize");
     push_codepoints(L, text);
@@ -144,6 +152,7 @@ RuleBasedPhonemizer::Result RuleBasedPhonemizer::phonemize(const std::string& te
 
 void RuleBasedPhonemizer::set_lexicon(int lang, const std::vector<std::pair<std::string, std::string>>& entries) {
     check_lang(lang);
+    const std::lock_guard<std::mutex> lock(mutex_);
     lua_State* L = L_;
     lua_getglobal(L, "set_lexicon");
     if (!lua_isfunction(L, -1)) {
