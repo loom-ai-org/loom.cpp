@@ -11,6 +11,11 @@
 #include <tuple>
 #include <utility>
 
+#if !defined(_WIN32)
+#include <pthread.h>
+#include <unistd.h>
+#endif
+
 #ifdef __linux__
 #include <dirent.h>
 #include <sched.h>
@@ -651,17 +656,171 @@ ggml_backend_set_n_threads_t cpu_thread_setter(ggml_backend_t backend) {
 
 } // namespace
 
+
+// ---- The persistent CPU threadpool (ADR-146) ----
+//
+// ggml's CPU backend holds no threadpool unless it is given one, so every graph compute creates its
+// N - 1 workers and joins them (`ggml_graph_compute`'s disposable pool). A Device gives each of its CPU
+// backends one pool instead, made with the same parameters the disposable pool uses
+// (`ggml_threadpool_params_default`: poll 50, no affinity), so the only change is that the workers live
+// as long as the Device. A thread count below the pool's (ScopedCpuThreads' one-thread sweeps) runs on
+// the pool's first workers; ggml leaves the rest waiting.
+//
+// The three entry points are reached through the CPU registry's proc address, never linked: they live in
+// the CPU backend, which the wheels load at run time (GGML_BACKEND_DL, ADR-009).
+//
+// FORK. A pool's workers are threads, and a forked child has only the thread that forked. Its first
+// compute on the parent's pool would wait at ggml's barrier for workers that do not exist, forever.
+// Python's multiprocessing forks by default on Linux before 3.14, so this is a host's ordinary use, not a
+// corner. The handlers below detach every pool from its backend before the fork, which also pauses it
+// (`ggml_backend_cpu_set_threadpool` pauses the pool it replaces), and reattach them in the parent; a
+// paused pool resumes at its next compute. The child keeps the backends detached and computes on
+// disposable pools, as it did before this existed, and never frees the parent's pools: freeing joins
+// their workers. A fork while another thread is inside a compute is not supported, as before.
+
+namespace {
+
+using threadpool_new_fn = ggml_threadpool_t (*)(ggml_threadpool_params*);
+using threadpool_free_fn = void (*)(ggml_threadpool_t);
+using set_threadpool_fn = void (*)(ggml_backend_t, ggml_threadpool_t);
+
+std::mutex& pool_registry_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+std::vector<CpuThreadPool*>& pool_registry() {
+    static std::vector<CpuThreadPool*> pools;
+    return pools;
+}
+
+// LOOM_CPU_POOL: on unless it is exactly "0". Anything else, including an empty value, is the default.
+[[maybe_unused]] bool pool_switch_on() {
+    const char* env = std::getenv("LOOM_CPU_POOL");
+    return env == nullptr || std::string(env) != "0";
+}
+
+} // namespace
+
+class CpuThreadPool {
+public:
+    ggml_backend_t backend = nullptr;
+    ggml_threadpool_t pool = nullptr;
+    threadpool_free_fn free_pool = nullptr;
+    set_threadpool_fn set_pool = nullptr;
+#if !defined(_WIN32)
+    pid_t owner = 0;
+#endif
+};
+
+void CpuThreadPoolDeleter::operator()(CpuThreadPool* pool) const {
+    {
+        std::lock_guard<std::mutex> lock(pool_registry_mutex());
+        auto& pools = pool_registry();
+        pools.erase(std::remove(pools.begin(), pools.end(), pool), pools.end());
+    }
+    // In a forked child the pool's workers do not exist, and freeing it would join them.
+#if !defined(_WIN32)
+    if (pool->owner == getpid())
+#endif
+        pool->free_pool(pool->pool);
+    delete pool;
+}
+
+namespace {
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+void before_fork() {
+    pool_registry_mutex().lock();
+    for (CpuThreadPool* p : pool_registry()) p->set_pool(p->backend, nullptr);
+}
+void after_fork_in_parent() {
+    for (CpuThreadPool* p : pool_registry()) p->set_pool(p->backend, p->pool);
+    pool_registry_mutex().unlock();
+}
+void after_fork_in_child() { pool_registry_mutex().unlock(); }
+#endif
+
+// A pool for `backend` when it is a CPU backend with more than one thread and the switch is on; null
+// otherwise, including when the CPU registry does not export the entry points.
+std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter> make_cpu_pool(ggml_backend_t backend) {
+#if defined(__EMSCRIPTEN__)
+    // The browser build keeps ggml's disposable pool: it has one thread without pthreads, and with them
+    // its workers come from emscripten's own pool. Not measured there.
+    (void)backend;
+    return nullptr;
+#else
+    if (backend == nullptr || !pool_switch_on()) return nullptr;
+    ggml_backend_dev_t dev = ggml_backend_get_device(backend);
+    if (dev == nullptr || ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU) return nullptr;
+    const int n = default_cpu_thread_count();
+    if (n <= 1) return nullptr;
+    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+    if (reg == nullptr) return nullptr;
+    auto new_pool = reinterpret_cast<threadpool_new_fn>(ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_new"));
+    auto free_pool = reinterpret_cast<threadpool_free_fn>(ggml_backend_reg_get_proc_address(reg, "ggml_threadpool_free"));
+    auto set_pool = reinterpret_cast<set_threadpool_fn>(
+        ggml_backend_reg_get_proc_address(reg, "ggml_backend_cpu_set_threadpool"));
+    if (new_pool == nullptr || free_pool == nullptr || set_pool == nullptr) return nullptr;
+
+    ggml_threadpool_params params = ggml_threadpool_params_default(n);
+    if (const char* poll = std::getenv("LOOM_CPU_POOL_POLL"); poll != nullptr && *poll != '\0') {
+        const int value = std::atoi(poll);
+        if (value >= 0 && value <= 100) params.poll = static_cast<uint32_t>(value);
+    }
+    ggml_threadpool_t pool = new_pool(&params);
+    if (pool == nullptr) return nullptr;  // ggml then makes its disposable pool per compute, as before
+
+#if !defined(_WIN32)
+    static std::once_flag handlers;
+    std::call_once(handlers, [] { pthread_atfork(before_fork, after_fork_in_parent, after_fork_in_child); });
+#endif
+    std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter> holder(new CpuThreadPool());
+    holder->backend = backend;
+    holder->pool = pool;
+    holder->free_pool = free_pool;
+    holder->set_pool = set_pool;
+#if !defined(_WIN32)
+    holder->owner = getpid();
+#endif
+    std::lock_guard<std::mutex> lock(pool_registry_mutex());
+    set_pool(backend, pool);
+    pool_registry().push_back(holder.get());
+    return holder;
+#endif
+}
+
+} // namespace
+
 ScopedCpuThreads::ScopedCpuThreads(ggml_backend_t backend, int n) {
     auto set = cpu_thread_setter(backend);
     if (set == nullptr || n <= 0) return;
     set(backend, n);
     backend_ = backend;
+    if (n != 1) return;
+    std::lock_guard<std::mutex> lock(pool_registry_mutex());
+    for (CpuThreadPool* p : pool_registry()) {
+        if (p->backend != backend) continue;
+        p->set_pool(backend, nullptr);  // pauses it; a paused pool resumes at its next compute
+        detached_ = p;
+    }
 }
 
 ScopedCpuThreads::~ScopedCpuThreads() {
     if (backend_ == nullptr) return;
     const int n = default_cpu_thread_count();
     cpu_thread_setter(backend_)(backend_, n > 0 ? n : GGML_DEFAULT_N_THREADS);
+    if (detached_ != nullptr) {
+        std::lock_guard<std::mutex> lock(pool_registry_mutex());
+        detached_->set_pool(backend_, detached_->pool);
+    }
+}
+
+bool persistent_cpu_threadpool() {
+#if defined(__EMSCRIPTEN__)
+    return false;
+#else
+    return pool_switch_on() && default_cpu_thread_count() > 1;
+#endif
 }
 
 void add_backend_search_path(const std::string& dir) {
@@ -790,6 +949,7 @@ Device Device::open(const std::string& spec, size_t weight_bytes) {
     gpu_reset_watch::arm(device.description_);
     if (!note.empty()) device.selection_note_ = "'auto' chose " + device.name_ + ": " + note;
     apply_cpu_threads(device.primary_.get());
+    if (auto pool = make_cpu_pool(device.primary_.get())) device.cpu_pools_.push_back(std::move(pool));
 
     // The CPU comes along whenever the primary is not one, and it is not optional: see backend.h for why
     // a device backend can never run this engine's ggml_map_custom nodes. ggml_backend_sched additionally
@@ -801,6 +961,7 @@ Device Device::open(const std::string& spec, size_t weight_bytes) {
             throw Error("loom::Device: the CPU fallback backend failed to initialize");
         }
         apply_cpu_threads(device.fallback_.get());
+        if (auto pool = make_cpu_pool(device.fallback_.get())) device.cpu_pools_.push_back(std::move(pool));
 
         // Host-memory accelerators join the chain between the primary and the CPU, but ONLY when the
         // primary has its own memory. Two reasons for that condition, both in Backends::assists: a

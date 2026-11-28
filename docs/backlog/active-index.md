@@ -166,17 +166,12 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   precision** (the waveform is 2.1e-3 from upstream at f64 where upstream's own f32 is 5.7e-4: 512-tap
   convolutions summed in f32). *Context: [ADR-133](../adrs/adr-133-tiny-voca-renders-its-pulse-train-in-the-driver-and-speaks-a-sentence-at-a-time.md),
   [ADR-134](../adrs/adr-134-tiny-voca-splits-its-pulse-train-at-the-frame-and-draws-torch-noise-in-the-engine.md)*
-* [ ] **A persistent CPU threadpool: measured small on the Pi 4, unmeasured on many cores** (2026-11-18). ggml's CPU
-  backend holds no pool, so every graph compute creates N - 1 threads and joins them. A prototype giving the backend
-  one pool (`ggml_threadpool_new` + `ggml_backend_cpu_set_threadpool` at device open; not committed), paired 3 rounds
-  on the Pi 4 at 4 threads, without/with: VITS 0.993x, Moonshine 1.019x, Qwen3 decode 0.997x, Pocket TTS 1.011x,
-  Paradee 1.004x at poll 50; Qwen3 1.004x and Pocket 1.004x at poll 0. ADR-136 had already taken the case that
-  mattered (a sweep's per-timestep graphs). Open: a many-core x86 box, where a compute creates up to 23 threads
-  (the 24-core workstation), over a graph-per-token or graph-per-frame loop; and what a spinning pool costs the
-  driver's host work there. A small-graph model on 2 cores (rawi, Ryzen 3 3250U, 2026-11-28) gains nothing either:
-  0.99-1.02x at poll 0 and 50, although it is 3-9% faster at `LOOM_N_THREADS=1`. What its 26-row graphs lose on two
-  threads is not the threads' creation ([ADR-144](../adrs/adr-144-a-bilstm-stack-swept-a-layer-at-a-time-projects-every-layer.md)).
-  *Context: [ADR-136](../adrs/adr-136-a-recurrent-sweep-runs-its-cells-on-one-thread.md)*
+* [ ] **The persistent CPU threadpool on many cores** (2026-11-28). A Device keeps one pool per CPU backend, on
+  by default, `LOOM_CPU_POOL=0` off ([ADR-146](../adrs/adr-146-a-device-gives-its-cpu-backend-a-persistent-threadpool.md)).
+  It measured neutral on the Pi 4 and on 2 cores. Open: an interleaved A/B on the 24-core workstation, the default
+  against `LOOM_CPU_POOL=0`, over a graph-per-token or graph-per-frame loop (Qwen3 decode, Moonshine, Pocket TTS,
+  VITS) at 16 and 22 threads, and what a spinning pool costs the driver's host work there. If it loses there, the
+  default changes.
 * [ ] **Paradee-8M v1.3: publish after 1.0.0 (F32 + Q8_0_PC; voices by name and the `kokoro` text style
   need loom-py 1.0.0)** (built 2026-11-18; every duration upstream's, 56-67 dB from it; Q8_0_PC keeps ALBERT
   in float, which English needs).

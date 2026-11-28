@@ -603,6 +603,12 @@ target_link_libraries(test_default_thread_count PRIVATE loom::engine)
 add_test(NAME test_default_thread_count COMMAND test_default_thread_count)
 set_tests_properties(test_default_thread_count PROPERTIES LABELS ci)
 
+# The persistent CPU threadpool (ADR-146): it exists, it changes no number, it turns off, and it survives a fork.
+add_executable(test_cpu_threadpool ci/test_cpu_threadpool.cpp)
+target_link_libraries(test_cpu_threadpool PRIVATE loom::engine)
+add_test(NAME test_cpu_threadpool COMMAND test_cpu_threadpool)
+set_tests_properties(test_cpu_threadpool PROPERTIES LABELS ci TIMEOUT 120)
+
 add_executable(test_gallocr_reserve_reuse ci/test_gallocr_reserve_reuse.cpp)
 target_link_libraries(test_gallocr_reserve_reuse PRIVATE loom::engine)
 target_compile_definitions(test_gallocr_reserve_reuse PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
