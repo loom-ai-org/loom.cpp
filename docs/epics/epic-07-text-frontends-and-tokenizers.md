@@ -170,8 +170,9 @@ as one copy — [ADR-012](../adrs/adr-012-permissive-phonemizer.md).
    [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)
    (proposed) lets a file carry its phonemizer script and data instead, run by an engine `RuleBasedPhonemizer`.
 
-Target shape: `src/text/phonemize.cpp` + `include/loom/text/phonemize.h`. The Python half already ships
-behind `loom-py-rt[phonemes]`.
+Target shape: `loom::RuleBasedPhonemizer` (`include/loom/core/rule_based_phonemizer.h`), reached through
+`loom::Tokenizer` (ADR-145). A file that carries its phonemizer needs no C++ port. For a voice exported without one,
+the Python half ships behind `loom-py-rt[phonemes]`.
 
 **Two risks, both measurable before any C++ is written:** the fold-down into each checkpoint's fixed
 symbol→id table (a symbol outside it has *no id*, which is a lookup with no answer rather than a

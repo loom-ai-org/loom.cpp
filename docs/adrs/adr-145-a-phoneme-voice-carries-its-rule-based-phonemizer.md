@@ -55,8 +55,8 @@ file too**: the interpreter that runs the rules is a Lua script in the GGUF. Tha
 
 ### The interface
 
-`loom::RuleBasedPhonemizer` (`include/loom/text/phonemize.h`, Epic-07's planned slot) sits beside the tokenizers,
-with `phonemize(text, lang) -> IPA`. Its first implementation runs a Lua script the file carries:
+`loom::RuleBasedPhonemizer` (`include/loom/core/rule_based_phonemizer.h`) sits beside `PhonemeVocab` and the
+tokenizers, with `phonemize(text, lang) -> IPA`. Its first implementation runs a Lua script the file carries:
 
 * in **its own Lua state**, not the driver's, opened without `io` and `os`: a phonemizer is a pure function;
 * through a fixed **script contract**, so the engine never knows which phonemizer it runs:
@@ -64,11 +64,14 @@ with `phonemize(text, lang) -> IPA`. Its first implementation runs a Lua script 
     `dropped` is optional: the codepoints the script could not read, in text order;
   * optionally `set_lexicon(lang, entries)`, a run-time overlay of `word -> IPA` entries.
 * through one **host function** in that state, defined before the script runs: `phonemizer_data(lang) -> string`,
-  the value of `loom.phonemizer.data.<lang>` for index `lang`, or `nil`. The script pulls a language's data the first
+  the value of `loom.phonemizer.data.<code>`, where `<code>` is entry `lang` of `loom.text.languages`, or `nil`. The script pulls a language's data the first
   time it needs it and caches what it builds, so a file with many languages decodes only the ones a call uses.
 
-The engine exposes it the way it exposes `tokenize`. loom-py, `loom_cli` and the web JS API each make one generic
-call in their `phonemes` path: the file's phonemizer when the file declares one, an installed provider otherwise.
+The engine exposes it the way it exposes `tokenize`: `loom::Tokenizer` loads it with a `phonemes` vocabulary, and
+its `phonemize(text, lang)` and `set_lexicon(lang, entries)` take a language code from `loom.text.languages`
+(empty is the first), so the code-to-index mapping is in one place. Calls run one at a time, because the Lua state is
+shared. loom-py, `loom_cli` and the web JS API each make one generic call in their `phonemes` path: the file's
+phonemizer when the file declares one, an installed provider otherwise.
 IPA to ids stays in the voice's `PhonemeVocab`, with its framing and ADR-071's phoneme style and fold.
 `loom.phonemizers.set_lexicon` routes to the file's phonemizer when there is one.
 
@@ -80,7 +83,7 @@ IPA to ids stays in the voice's `PhonemeVocab`, with its framing and ADR-071's p
 | `loom.text.languages` | the phonemizer's languages, in index order |
 | `loom.phonemizer.kind` | `"lua"` |
 | `loom.phonemizer.script` | the script that implements the contract |
-| `loom.phonemizer.data.<lang>` | the data of one language (for orthography2ipa, the compiled IR JSON), outside the script |
+| `loom.phonemizer.data.<code>` | for each `<code>` in `loom.text.languages`, the data of that language (for orthography2ipa, the compiled IR JSON), outside the script |
 | `loom.phonemizer.ruleset` | the version and the revision of each language's data |
 | `loom.phonemizer.phonemes.<lang>` | optional: the phoneme set the data can emit |
 | `loom.phonemizer.identity` | optional: JSON, the phonemizer identity of each language, as a voice config records it |
