@@ -9,6 +9,7 @@
   rule_phonemizer_no_entry.gguf  a script with no `phonemize`, which load must refuse.
   rule_phonemizer_bad_donor.gguf a donor with no data key, which load must refuse.
   rule_phonemizer_donor_lang.gguf a donor that is also a language, which load must refuse.
+  rule_phonemizer_donor_twice.gguf a donor listed twice, which load must refuse.
   rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" and "g" to "i" holds a value that is not a codepoint.
 
 The first file also has a donor `d` (a -> æ): data index 2, which "#" before a word in `x` reads through.
@@ -97,10 +98,11 @@ def write(path, kind, script, data=True, donors=(), donor_data=True):
     w.close()
 
 
-test, bad_kind, no_entry, bad_out, bad_donor, donor_lang = sys.argv[1:7]
+test, bad_kind, no_entry, bad_out, bad_donor, donor_lang, donor_twice = sys.argv[1:8]
 write(test, "lua", SCRIPT, donors=["d"])
 write(bad_donor, "lua", SCRIPT, donors=["d"], donor_data=False)
 write(donor_lang, "lua", SCRIPT, donors=["y"])
+write(donor_twice, "lua", SCRIPT, donors=["d", "d"])
 write(bad_kind, "python", SCRIPT)
 write(no_entry, "lua", "function other() end")
 write(bad_out, "lua", BAD_OUT)

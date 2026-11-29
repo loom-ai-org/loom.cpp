@@ -84,7 +84,7 @@ IPA to ids stays in the voice's `PhonemeVocab`, with its framing and ADR-071's p
 | `loom.phonemizer.kind` | `"lua"` |
 | `loom.phonemizer.script` | the script that implements the contract |
 | `loom.phonemizer.data.<code>` | for each `<code>` in `loom.text.languages`, the data of that language (for orthography2ipa, the compiled IR JSON), outside the script |
-| `loom.phonemizer.donors` | optional: codes whose `loom.phonemizer.data.<code>` the script reads but a caller cannot select (see the amendment) |
+| `loom.phonemizer.donors` | optional, a string array: codes whose `loom.phonemizer.data.<code>` the script reads but a caller cannot select (see the amendment) |
 | `loom.phonemizer.ruleset` | the version and the revision of each language's data |
 | `loom.phonemizer.phonemes.<code>` | optional: the phoneme set the data can emit |
 | `loom.phonemizer.identity` | optional: JSON, the phonemizer identity of each language, as a voice config records it |
@@ -160,6 +160,6 @@ with no error.
   where `n` is the number of languages. The export knows that order and writes the code-to-index map into the
   script or the data. The script contract does not change.
 * `phonemize`, `set_lexicon` and `loom::Tokenizer` accept only a language. A donor index or code throws.
-* Load refuses a donor with no data key, and a donor that is also a language.
+* Load refuses a donor with no data key, a donor that is also a language, and a donor listed twice.
 * A file without the key behaves as before.
 

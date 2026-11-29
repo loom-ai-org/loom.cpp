@@ -92,9 +92,14 @@ std::unique_ptr<RuleBasedPhonemizer> RuleBasedPhonemizer::load(const GgufModel& 
     }
     // A donor's data follows the languages' in phonemizer_data's index space; phonemize cannot select it.
     if (model.has_kv("loom.phonemizer.donors")) {
-        for (const auto& code : model.kv_arr_str("loom.phonemizer.donors")) {
+        const auto donors = model.kv_arr_str("loom.phonemizer.donors");
+        for (size_t i = 0; i < donors.size(); ++i) {
+            const std::string& code = donors[i];
             if (std::find(self->languages_.begin(), self->languages_.end(), code) != self->languages_.end()) {
                 throw LoadError("RuleBasedPhonemizer: donor '" + code + "' is also in loom.text.languages");
+            }
+            if (std::find(donors.begin(), donors.begin() + i, code) != donors.begin() + i) {
+                throw LoadError("RuleBasedPhonemizer: donor '" + code + "' is listed twice");
             }
             const std::string key = "loom.phonemizer.data." + code;
             if (!model.has_kv(key)) throw LoadError("RuleBasedPhonemizer: donor '" + code + "' has no " + key);
