@@ -3,12 +3,12 @@
 #include "loom/core/unicode.h"
 #include "loom/loom_errors.h"
 
+#include <cmath>
+
 extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
 #include <lualib.h>
-
-#include <cmath>
 }
 
 #ifdef LOOM_LUA_PUC
