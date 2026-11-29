@@ -7,7 +7,7 @@
                                  It also records whether `io`, `os`, `dofile` and `loadfile` are reachable.
   rule_phonemizer_bad_kind.gguf  `loom.phonemizer.kind = "python"`, which load must refuse.
   rule_phonemizer_no_entry.gguf  a script with no `phonemize`, which load must refuse.
-  rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" holds a value that is not a codepoint.
+  rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" and "g" to "i" holds a value that is not a codepoint.
 
 The first file is also a "phonemes" voice vocabulary, so `loom::Tokenizer` loads its phonemizer.
 
@@ -57,7 +57,8 @@ DATA_X = "97=593;98=946;"
 
 
 BAD_OUT = r'''
-local results = {[97] = {-1}, [98] = {97.5}, [99] = {1114112}, [100] = {"97"}, [101] = {55296}}
+local results = {[97] = {-1}, [98] = {97.5}, [99] = {1114112}, [100] = {"97"}, [101] = {55296},
+                 [103] = {0/0}, [104] = {math.huge}, [105] = {1e300}}
 function phonemize(cps, lang) return results[cps[1]] or {97} end
 '''
 

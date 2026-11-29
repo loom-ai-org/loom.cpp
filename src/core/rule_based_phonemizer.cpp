@@ -7,6 +7,8 @@ extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
 #include <lualib.h>
+
+#include <cmath>
 }
 
 #ifdef LOOM_LUA_PUC
@@ -57,8 +59,9 @@ std::string read_codepoints(lua_State* L, int index, const char* what) {
         const bool is_number = lua_type(L, -1) == LUA_TNUMBER;
         const lua_Number value = is_number ? lua_tonumber(L, -1) : 0;
         lua_pop(L, 1);
-        if (!is_number || value != static_cast<lua_Number>(static_cast<long long>(value)) || value < 0 ||
-            value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
+        // The range test comes first: a cast of NaN, an infinity or a huge value is undefined.
+        if (!is_number || !(value >= 0 && value <= 0x10FFFF) || value != std::floor(value) ||
+            (value >= 0xD800 && value <= 0xDFFF)) {
             throw Error(std::string("phonemizer: ") + what + " entry " + std::to_string(i + 1) +
                         " is not a codepoint (an integer from 0 to U+10FFFF, not a surrogate)");
         }
@@ -114,11 +117,14 @@ RuleBasedPhonemizer::~RuleBasedPhonemizer() {
 
 int RuleBasedPhonemizer::l_phonemizer_data(lua_State* L) {
     const auto* self = static_cast<const RuleBasedPhonemizer*>(lua_touserdata(L, lua_upvalueindex(1)));
-    const auto lang = static_cast<long long>(luaL_checknumber(L, 1));
-    if (lang < 0 || lang >= static_cast<long long>(self->data_.size()) || self->data_[lang].empty()) {
+    const lua_Number index = luaL_checknumber(L, 1);
+    const bool valid = index >= 0 && index < static_cast<lua_Number>(self->data_.size()) &&
+                       index == std::floor(index);
+    const std::string* data = valid ? &self->data_[static_cast<size_t>(index)] : nullptr;
+    if (data == nullptr || data->empty()) {
         lua_pushnil(L);
     } else {
-        lua_pushlstring(L, self->data_[lang].data(), self->data_[lang].size());
+        lua_pushlstring(L, data->data(), data->size());
     }
     return 1;
 }

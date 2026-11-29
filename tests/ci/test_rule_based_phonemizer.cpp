@@ -60,7 +60,7 @@ int main() {
     // A result entry that is not a codepoint is refused, not read as U+0000 or wrapped.
     auto bad = loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_bad_out.gguf"));
     LOOM_CHECK(bad->phonemize("f", 0).ipa == "a");
-    for (const char* input : {"a", "b", "c", "d", "e"}) LOOM_CHECK_THROWS(bad->phonemize(input, 0), loom::Error);
+    for (const char* input : {"a", "b", "c", "d", "e", "g", "h", "i"}) LOOM_CHECK_THROWS(bad->phonemize(input, 0), loom::Error);
     LOOM_CHECK(bad->phonemize("f", 0).ipa == "a");  // the state is still usable after a refusal
     LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_bad_kind.gguf")), loom::LoadError);
     LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_no_entry.gguf")), loom::LoadError);
