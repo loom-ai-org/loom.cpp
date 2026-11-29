@@ -1022,7 +1022,9 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 * [ ] **Kokoro: does it want the misaki fold?** Kokoro was trained on misaki IPA and declares no
   `tts.phoneme_style` ([ADR-071](../adrs/adr-071-a-phoneme-table-declares-its-conventions.md)). A/B the door
   with and without the fold (Whisper WER) before re-exporting. VITS measured WORSE folded and declares none.
-* [ ] **Task #79 part 2 — the C++ `orthography2ipa` port.** `src/text/phonemize.cpp` +
+* [ ] **Task #79 part 2 — the C++ `orthography2ipa` port, for voices exported without a phonemizer.** A file that
+  carries its phonemizer needs none ([ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)).
+  `src/text/phonemize.cpp` +
   `include/loom/text/phonemize.h`, vendored as an Apache-2.0 submodule, verified against the Python
   door as its oracle. Part 1 is closed — every phoneme-input TTS GGUF carries its symbol table and both
   hosts read it ([Retro-029](../retros/retro-029-a-vocabulary-only-two-hosts-could-read.md)).
@@ -1046,9 +1048,19 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 * [ ] **loom-py's binding and `loom_cli` use the engine's `loom::Tokenizer`** instead of their own dispatch over the
   vocabulary families (moved from loom-py's into the engine for the web binding). *Context:
   [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
-* [ ] **A phonemiser for the browser.** A phoneme-input TTS (Kokoro, VITS, Paradee) takes `phonemes` or a
-  `phonemize` callback in `web/` because loom-py's phonemisers are Python. *Context:
+* [ ] **A phonemiser for the browser, for voices exported without one.** A phoneme-input TTS (Kokoro, VITS,
+  Paradee) takes `phonemes` or a `phonemize` callback in `web/` because loom-py's phonemisers are Python. A file
+  that carries its phonemizer runs it in the browser (ADR-145). *Context:
   [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
+* [ ] **ADR-145: the loom-py `phonemes` path.** `text2speech.infer(text)` on a file with a phonemizer calls
+  `Tokenizer::phonemize`, warns on `dropped`, and `loom.phonemizers.set_lexicon` routes to the file's phonemizer.
+  *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
+* [ ] **ADR-145: the web `phonemes` path.** The JS API calls `Tokenizer::phonemize` for a file with a phonemizer.
+  *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
+* [ ] **ADR-145: the exporter option.** loom-exporter `--phonemizer` writes the `loom.phonemizer.*` keys into a
+  phoneme voice. *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
+* [ ] **ADR-145: re-export `TigreGotico/kab-DZ-miro-loom` in this layout**, with the exporter option, and point
+  ADR-145's Measured table at it. *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
 * [ ] **A streaming API for every model that can stream: the rest of the survey.** The live door is built
   for ASR on Zipformer streaming (2026-11-08, [ADR-098](../adrs/adr-098-a-live-stream-keeps-its-state-in-the-engine.md)):
   engine-owned `StreamState`, `stream_open` / `stream_feed` / `stream_finish`, `TranscriptionStream`,

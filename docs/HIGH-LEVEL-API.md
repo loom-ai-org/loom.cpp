@@ -160,7 +160,14 @@ Text front end and TTS synthesis:
 loom.text.frontend           str    "vocab" | "phonemes"
 loom.text.phoneme_alphabet   str    "ipa" | "arpabet" | ...
 loom.text.languages          str[]
-loom.phonemizer.ruleset      str    the rule-set version this export was validated against (§5)
+loom.phonemizer.kind         str    "lua": the file carries a rule-based phonemizer (ADR-145)
+loom.phonemizer.script       str    the phonemizer script: phonemize(codepoints, lang), optional set_lexicon
+loom.phonemizer.data.<code>  str    the data of language <code>, an entry of loom.text.languages
+loom.phonemizer.ruleset      str    the version and revisions of the rules the file carries; a host does not
+                                    warn on a mismatch with an installed package
+loom.phonemizer.phonemes.<code> str[] optional: the phoneme set the data of <code> can emit
+loom.phonemizer.identity     str    optional: JSON, the phonemizer identity of each language
+loom.phonemizer.unsupported  str[]  optional: source rules the file does not run
 loom.tts.default_steps       u32    sampler steps when the caller names none
 loom.tts.voices              str[]  named styles the file carries
                                     (loom.default_style.{ttl,dp} is the one-voice case of this)
