@@ -1052,9 +1052,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   Paradee) takes `phonemes` or a `phonemize` callback in `web/` because loom-py's phonemisers are Python. A file
   that carries its phonemizer runs it in the browser (ADR-145). *Context:
   [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
-* [ ] **ADR-145: the loom-py `phonemes` path.** `text2speech.infer(text)` on a file with a phonemizer calls
-  `Tokenizer::phonemize`, warns on `dropped`, and `loom.phonemizers.set_lexicon` routes to the file's phonemizer.
-  *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
 * [ ] **ADR-145: the web `phonemes` path.** The JS API calls `Tokenizer::phonemize` for a file with a phonemizer.
   *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
 * [ ] **ADR-145: the exporter option.** loom-exporter `--phonemizer` writes the `loom.phonemizer.*` keys into a
