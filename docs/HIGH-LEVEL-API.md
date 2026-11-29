@@ -163,6 +163,7 @@ loom.text.languages          str[]
 loom.phonemizer.kind         str    "lua": the file carries a rule-based phonemizer (ADR-145)
 loom.phonemizer.script       str    the phonemizer script: phonemize(codepoints, lang), optional set_lexicon
 loom.phonemizer.data.<code>  str    the data of language <code>, an entry of loom.text.languages
+loom.phonemizer.donors       [str]  optional: codes of data-only donor languages, read after the languages; not selectable
 loom.phonemizer.ruleset      str    the version and revisions of the rules the file carries; a host does not
                                     warn on a mismatch with an installed package
 loom.phonemizer.phonemes.<code> str[] optional: the phoneme set the data of <code> can emit

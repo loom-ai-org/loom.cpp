@@ -3,6 +3,7 @@
 #include "loom/core/unicode.h"
 #include "loom/loom_errors.h"
 
+#include <algorithm>
 #include <cmath>
 
 extern "C" {
@@ -88,6 +89,17 @@ std::unique_ptr<RuleBasedPhonemizer> RuleBasedPhonemizer::load(const GgufModel& 
     for (const auto& code : self->languages_) {
         const std::string key = "loom.phonemizer.data." + code;
         self->data_.push_back(model.has_kv(key) ? model.kv_str(key) : std::string());
+    }
+    // A donor's data follows the languages' in phonemizer_data's index space; phonemize cannot select it.
+    if (model.has_kv("loom.phonemizer.donors")) {
+        for (const auto& code : model.kv_arr_str("loom.phonemizer.donors")) {
+            if (std::find(self->languages_.begin(), self->languages_.end(), code) != self->languages_.end()) {
+                throw LoadError("RuleBasedPhonemizer: donor '" + code + "' is also in loom.text.languages");
+            }
+            const std::string key = "loom.phonemizer.data." + code;
+            if (!model.has_kv(key)) throw LoadError("RuleBasedPhonemizer: donor '" + code + "' has no " + key);
+            self->data_.push_back(model.kv_str(key));
+        }
     }
     if (model.has_kv("loom.phonemizer.ruleset")) self->ruleset_ = model.kv_str("loom.phonemizer.ruleset");
 

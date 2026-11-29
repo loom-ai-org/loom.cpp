@@ -58,7 +58,7 @@ private:
     std::mutex mutex_;
     lua_State* L_ = nullptr;
     std::vector<std::string> languages_;
-    std::vector<std::string> data_;  // by language index; empty when the file has no key for it
+    std::vector<std::string> data_;  // languages, then donors; empty when a language has no key
     std::string ruleset_;
 };
 

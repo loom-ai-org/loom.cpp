@@ -84,6 +84,7 @@ IPA to ids stays in the voice's `PhonemeVocab`, with its framing and ADR-071's p
 | `loom.phonemizer.kind` | `"lua"` |
 | `loom.phonemizer.script` | the script that implements the contract |
 | `loom.phonemizer.data.<code>` | for each `<code>` in `loom.text.languages`, the data of that language (for orthography2ipa, the compiled IR JSON), outside the script |
+| `loom.phonemizer.donors` | optional: codes whose `loom.phonemizer.data.<code>` the script reads but a caller cannot select (see the amendment) |
 | `loom.phonemizer.ruleset` | the version and the revision of each language's data |
 | `loom.phonemizer.phonemes.<code>` | optional: the phoneme set the data can emit |
 | `loom.phonemizer.identity` | optional: JSON, the phonemizer identity of each language, as a voice config records it |
@@ -145,3 +146,20 @@ The file uses the rejected driver layout; the script, the IR and the ids are the
   rules more than once.
 * **Limit:** the phonemizer does no number or date expansion. Text with numbers needs that step before
   `text2speech.infer`, or the digits are dropped and reported.
+
+## Amendment: data-only donor languages
+
+A contact lect reads its loanwords through a second language's rules: an Egyptian Arabic (`arz-EG`) file
+reads English loanwords through `en-GB` data. If `en-GB` is an entry of `loom.text.languages`, a caller can
+select it and gets English output from data that the file carries only for loanwords. That is a wrong answer
+with no error.
+
+* `loom.phonemizer.donors` lists the donor codes. Each has its `loom.phonemizer.data.<code>`. A donor code is
+  not in `loom.text.languages`.
+* `phonemizer_data(i)` reads the languages at `0 .. n - 1` and the donors at `n .. n + d - 1`, in list order,
+  where `n` is the number of languages. The export knows that order and writes the code-to-index map into the
+  script or the data. The script contract does not change.
+* `phonemize`, `set_lexicon` and `loom::Tokenizer` accept only a language. A donor index or code throws.
+* Load refuses a donor with no data key, and a donor that is also a language.
+* A file without the key behaves as before.
+

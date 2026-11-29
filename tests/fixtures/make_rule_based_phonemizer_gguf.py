@@ -7,8 +7,11 @@
                                  It also records whether `io`, `os`, `dofile` and `loadfile` are reachable.
   rule_phonemizer_bad_kind.gguf  `loom.phonemizer.kind = "python"`, which load must refuse.
   rule_phonemizer_no_entry.gguf  a script with no `phonemize`, which load must refuse.
+  rule_phonemizer_bad_donor.gguf a donor with no data key, which load must refuse.
+  rule_phonemizer_donor_lang.gguf a donor that is also a language, which load must refuse.
   rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" and "g" to "i" holds a value that is not a codepoint.
 
+The first file also has a donor `d` (a -> æ): data index 2, which "#" before a word in `x` reads through.
 The first file is also a "phonemes" voice vocabulary, so `loom::Tokenizer` loads its phonemizer.
 
 Requires: pip install gguf
@@ -38,6 +41,11 @@ end
 function phonemize(cps, lang)
   if reachable then return {33} end   -- "!" : the sandbox leaked
   local t, ipa, dropped = table_of(lang), {}, {}
+  if cps[1] == 35 then   -- "#": the rest goes through the donor, data index 2
+    local d, out = table_of(2), {}
+    for i = 2, #cps do out[#out + 1] = d[cps[i]] end
+    return out, {}
+  end
   local word = lexicons[lang] and lexicons[lang][table.concat(cps, ",")]
   if word then return word, {} end
   for _, cp in ipairs(cps) do
@@ -54,6 +62,7 @@ end
 
 # x: a -> ɑ (U+0251), b -> β (U+03B2). Digits and anything else are dropped.
 DATA_X = "97=593;98=946;"
+DATA_D = "97=230;"
 
 
 BAD_OUT = r'''
@@ -63,7 +72,7 @@ function phonemize(cps, lang) return results[cps[1]] or {97} end
 '''
 
 
-def write(path, kind, script, data=True):
+def write(path, kind, script, data=True, donors=(), donor_data=True):
     w = GGUFWriter(path, "phonemizer_test")
     w.add_string("loom.phonemizer.kind", kind)
     w.add_string("loom.phonemizer.script", script)
@@ -71,6 +80,10 @@ def write(path, kind, script, data=True):
     w.add_array("loom.text.languages", ["x", "y"])
     if data:
         w.add_string("loom.phonemizer.data.x", DATA_X)
+    if donors:
+        w.add_array("loom.phonemizer.donors", list(donors))
+        if donor_data:
+            w.add_string("loom.phonemizer.data.d", DATA_D)
     w.add_string("tokenizer.ggml.model", "phonemes")
     w.add_array("tokenizer.ggml.tokens", ["<blank>", "<bos>", "<eos>", "ɑ", "β", "æ"])
     w.add_int32("tokenizer.ggml.phoneme.bos_id", 1)
@@ -84,8 +97,10 @@ def write(path, kind, script, data=True):
     w.close()
 
 
-test, bad_kind, no_entry, bad_out = sys.argv[1:5]
-write(test, "lua", SCRIPT)
+test, bad_kind, no_entry, bad_out, bad_donor, donor_lang = sys.argv[1:7]
+write(test, "lua", SCRIPT, donors=["d"])
+write(bad_donor, "lua", SCRIPT, donors=["d"], donor_data=False)
+write(donor_lang, "lua", SCRIPT, donors=["y"])
 write(bad_kind, "python", SCRIPT)
 write(no_entry, "lua", "function other() end")
 write(bad_out, "lua", BAD_OUT)
