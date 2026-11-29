@@ -17,6 +17,8 @@
 #include "loom/core/wordpiece_vocab.h"
 #include "loom/loom_errors.h"
 
+#include <algorithm>
+
 namespace loom {
 
 Tokenizer::Tokenizer() = default;
@@ -33,7 +35,10 @@ std::unique_ptr<Tokenizer> Tokenizer::load(const GgufModel& model) {
     else if (k == "byt5") t->byte_ = ByteVocab::load(model);
     else if (k == "gpt2") t->bpe_ = BpeVocab::load(model);
     // The phoneme-input TTS families: IPA in, model-ready ids out, assembly included.
-    else if (k == "phonemes") t->phoneme_ = PhonemeVocab::load(model);
+    else if (k == "phonemes") {
+        t->phoneme_ = PhonemeVocab::load(model);
+        t->phonemizer_ = RuleBasedPhonemizer::load(model);
+    }
     else if (k == "ctc") t->ctc_ = CtcVocab::load(model);
     else if (k == "supertonic") t->supertonic_ = SupertonicTextVectorizer::load(model);
     // A character table: it raises on CJK by name rather than mapping a sentence to the unknown id.
@@ -50,6 +55,26 @@ std::unique_ptr<Tokenizer> Tokenizer::load(const GgufModel& model) {
     else if (k == "llama" || k == "t5") t->spm_ = Vocab::load(model);
     if (!t->valid()) return nullptr;
     return t;
+}
+
+int Tokenizer::phonemizer_lang(const std::string& lang) const {
+    if (!phonemizer_) throw Error("Tokenizer: this file carries no phonemizer (loom.phonemizer.kind)");
+    if (lang.empty()) return 0;
+    const auto& langs = phonemizer_->languages();
+    const auto it = std::find(langs.begin(), langs.end(), lang);
+    if (it == langs.end()) throw Error("Tokenizer: '" + lang + "' is not in this file's loom.text.languages");
+    return static_cast<int>(it - langs.begin());
+}
+
+RuleBasedPhonemizer::Result Tokenizer::phonemize(const std::string& text, const std::string& lang) const {
+    const int index = phonemizer_lang(lang);
+    return phonemizer_->phonemize(text, index);
+}
+
+void Tokenizer::set_lexicon(const std::string& lang,
+                            const std::vector<std::pair<std::string, std::string>>& entries) const {
+    const int index = phonemizer_lang(lang);
+    phonemizer_->set_lexicon(index, entries);
 }
 
 bool Tokenizer::valid() const {

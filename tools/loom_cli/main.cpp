@@ -1510,9 +1510,21 @@ int main(int argc, char** argv) {
                 // rather than of any checkpoint and is in no GGUF, so this host has nothing to run it
                 // with (docs/HIGH-LEVEL-API.md §5). What it can do is the half that IS in the file,
                 // which is exactly the half that was unreachable from here.
+                // A file that carries its phonemizer (ADR-145) takes TEXT here, in --language or the
+                // file's first language.
+                std::string phonemes = prompt_text;
+                const auto tokenizer = loom::Tokenizer::load(*model);
+                if (tokenizer->has_phonemizer()) {
+                    const auto result = tokenizer->phonemize(prompt_text, language_name);
+                    phonemes = result.ipa;
+                    std::printf("  phonemize -> \"%s\"\n", phonemes.c_str());
+                    if (!result.dropped.empty()) {
+                        std::printf("  not read by the phonemizer, dropped: \"%s\"\n", result.dropped.c_str());
+                    }
+                }
                 size_t unknown = 0;
-                const auto ids = phoneme_vocab->encode(prompt_text, &unknown);
-                std::printf("  encode(\"%s\") -> [", prompt_text.c_str());
+                const auto ids = phoneme_vocab->encode(phonemes, &unknown);
+                std::printf("  encode(\"%s\") -> [", phonemes.c_str());
                 for (size_t i = 0; i < ids.size(); ++i) std::printf("%s%d", i ? ", " : "", ids[i]);
                 std::printf("]\n");
                 // A dropped symbol is expected rather than exceptional -- a rule-based G2P emits a
