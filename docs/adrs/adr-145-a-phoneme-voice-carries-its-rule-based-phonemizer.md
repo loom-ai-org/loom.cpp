@@ -85,7 +85,7 @@ IPA to ids stays in the voice's `PhonemeVocab`, with its framing and ADR-071's p
 | `loom.phonemizer.script` | the script that implements the contract |
 | `loom.phonemizer.data.<code>` | for each `<code>` in `loom.text.languages`, the data of that language (for orthography2ipa, the compiled IR JSON), outside the script |
 | `loom.phonemizer.ruleset` | the version and the revision of each language's data |
-| `loom.phonemizer.phonemes.<lang>` | optional: the phoneme set the data can emit |
+| `loom.phonemizer.phonemes.<code>` | optional: the phoneme set the data can emit |
 | `loom.phonemizer.identity` | optional: JSON, the phonemizer identity of each language, as a voice config records it |
 | `loom.phonemizer.unsupported` | optional: the rules of the source phonemizer that the file does not run |
 
