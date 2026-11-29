@@ -1,7 +1,7 @@
 ---
 type: index
 category: backlog
-last_updated: 2026-11-28
+last_updated: 2026-11-29
 ---
 
 # Active Ledger — Open Work Across All Three Repos
@@ -166,12 +166,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   precision** (the waveform is 2.1e-3 from upstream at f64 where upstream's own f32 is 5.7e-4: 512-tap
   convolutions summed in f32). *Context: [ADR-133](../adrs/adr-133-tiny-voca-renders-its-pulse-train-in-the-driver-and-speaks-a-sentence-at-a-time.md),
   [ADR-134](../adrs/adr-134-tiny-voca-splits-its-pulse-train-at-the-frame-and-draws-torch-noise-in-the-engine.md)*
-* [ ] **The persistent CPU threadpool on many cores** (2026-11-28). A Device keeps one pool per CPU backend, on
-  by default, `LOOM_CPU_POOL=0` off ([ADR-146](../adrs/adr-146-a-device-gives-its-cpu-backend-a-persistent-threadpool.md)).
-  It measured neutral on the Pi 4 and on 2 cores. Open: an interleaved A/B on the 24-core workstation, the default
-  against `LOOM_CPU_POOL=0`, over a graph-per-token or graph-per-frame loop (Qwen3 decode, Moonshine, Pocket TTS,
-  VITS) at 16 and 22 threads, and what a spinning pool costs the driver's host work there. If it loses there, the
-  default changes.
 * [ ] **Paradee-8M v1.3: publish after 1.0.0 (F32 + Q8_0_PC; voices by name and the `kokoro` text style
   need loom-py 1.0.0)** (built 2026-11-18; every duration upstream's, 56-67 dB from it; Q8_0_PC keeps ALBERT
   in float, which English needs).

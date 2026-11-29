@@ -1,6 +1,6 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-28
 domain: edge-performance
 tags: [performance, threading, cpu, ggml, fork]
@@ -73,8 +73,37 @@ rawi ensemble, 934 sentences, AMD Ryzen 3 3250U, 2 threads (the default there), 
 | projected, detached in one-thread scopes | 1.002 | 1.004 | 0.989 |
 
 The output is bit-identical in every arm. With decision 4 the pool is within noise on this machine, as the
-prototype was on the Pi 4. The 24-core workstation is not measured yet. That is the case where a compute
-creates the most threads, and the hub item stays open for it.
+prototype was on the Pi 4.
+
+The 24-core workstation (Intel Core Ultra 9 285K: P-cores 0-7, E-cores 8-23), 2026-11-29, CPU only, F32.
+One build, the default against `LOOM_CPU_POOL=0`, three ABBA rounds per cell, the threads set with
+`LOOM_N_THREADS` (24 is the default there). Each value is the ratio of off over on per round (above 1
+means the pool is faster). The timings are end to end, so they include the driver's host work while the
+pool's workers poll:
+
+| threads | Moonshine tiny, jfk | Pocket TTS, 60 frames | VITS (miro) | Qwen3-0.6B, 64 tokens of decode |
+| ---: | :--- | :--- | :--- | :--- |
+| 24 | 5.58, 4.76, 6.14 | 2.82, 2.25, 4.02 | 2.53, 2.29, 2.27 | 1.08, 1.04, 1.04 |
+| 22 | 3.93, 3.93, 4.07 | 1.33, 1.90, 1.35 | 1.96, 1.98, 1.84 | 1.07, 1.06, 1.03 |
+| 16 | 2.90, 2.91, 2.93 | 1.25, 1.27, 1.24 | 1.50, 1.48, 1.50 | 1.06, 1.04, 1.06 |
+| 8 | 1.84, 1.86, 1.75 | 0.93, 0.89, 0.93 | 1.13, 1.14, 1.14 | 0.93, 0.92, 0.94 |
+
+With the pool, Moonshine takes 0.054 s at 24 threads, against 0.264 s without. Every arm returned the same
+transcript, checksum or token hash. The off arm is the noisy one, since thread creation varies from run
+to run (Pocket's off times at 24 threads ranged 0.51-1.28 s).
+
+The two losses at 8 threads come from where the workers run, not from the pool. The likely mechanism:
+on this hybrid CPU a fresh thread lands on an idle P-core, while a worker that persists and sleeps can be
+woken on an E-core. Pinned with `taskset`, two ABBA rounds each, the pool wins:
+
+| 8 threads, pinned | Pocket TTS | Qwen3 decode |
+| :--- | :--- | :--- |
+| P-cores 0-7 | 6.49, 1.41 (on 0.386 s) | 1.55, 1.01 (on 2.12 s) |
+| E-cores 8-23 | 1.19, 1.18 | 1.04, 1.03 |
+
+The pinned pool on the P-cores is faster than either unpinned arm (Pocket 0.465 s on and 0.420 s off
+unpinned; Qwen3 2.27 s and 2.14 s). The pool stays on by default: at the default thread count it is
+1.04-6x faster, and it is neutral on the 2-core and 4-core machines.
 
 ## Options not taken
 
@@ -102,3 +131,6 @@ creates the most threads, and the hub item stays open for it.
   test's alarm kills it, and the test fails.
 * A fork while another thread is inside a compute is not supported, as before.
 * Windows has no `fork`, so the handlers are not built there.
+* On a hybrid CPU run with fewer threads than it has cores, the OS can wake the pool's workers on E-cores:
+  Qwen3 decode and Pocket TTS measured 7% slower unpinned at 8 of 24 threads. `taskset` onto the P-cores
+  (or `LOOM_CPU_POOL=0`) recovers it.
