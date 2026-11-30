@@ -69,6 +69,7 @@ scripts) and every Lua template in loom-exporter, searched for `io.`, `os.`, `re
 | `test_lua_sandbox` (ci) | 19 checks: 12 capabilities closed, `bit`, `string`, `table`, `math` and `coroutine` work, the `require` message, the JIT on (LuaJIT), and both VMs' bytecode refused |
 | Sabotage: `main`'s `lua_bridge.cpp` (full library, bytecode allowed) | 14 of 19 checks fail |
 | `libluajit.a` after the rebuild | `luaopen_ffi` absent |
+| Speed, the same `libloom_engine.so` built with LuaJIT's FFI and without, interleaved ABBA, dev box | AuroraTTS 100K, 12.8 s of audio (noise drawn in Lua with `bit`): mean 534 ms with FFI, 535 ms without, 16 runs each, ranges overlapping, output byte-identical. Qwen3-0.6B, 32 tokens: 6.417 s and 6.398 s, 6 runs each. The FFI is only reached by a script that calls it, and the JIT stays on |
 | AuroraTTS 100K F32 (`require("bit")`), seed 0, `loom_cli` on this branch against loom-py on `main` | 25,856 samples each, at most 1 LSB apart in the 16-bit WAV (the two writers round differently) |
 | `ctest -L ci` | 166/166 |
 | `ctest -L gate`, v5 fixtures | stopped for memory after 2 of 124 tests, both passed: CosyVoice3's real driver end to end (927 s) |
