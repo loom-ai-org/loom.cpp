@@ -20,9 +20,14 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -124,6 +129,10 @@ int main() {
     set_env("XDG_CONFIG_HOME", dir + "no-such-config");
     set_env("APPDATA", dir + "no-such-config");
     set_env("LOOM_TRUSTED_KEYS", dir + "trusted_keys");
+    // The verified-file cache goes here, not into this machine's ~/.cache.
+    const std::string cache = dir + "verified_cache";
+    std::filesystem::remove(cache);
+    set_env("LOOM_VERIFY_CACHE", cache);
 
     const auto keys = loom::trust::trusted_keys();
     LOOM_CHECK(keys.size() == 1 && keys[0].name == "test-key-A");
@@ -191,6 +200,85 @@ int main() {
     // With no key trusted, a signed file is just a file by an unknown signer.
     set_env("LOOM_TRUSTED_KEYS", "");
     LOOM_CHECK(loom::trust::verify_file(dir + "signed.gguf").status == Status::UnknownSigner);
+
+#if !defined(_WIN32)
+    // The verified-file cache: a machine hashes a file once, and again only when the file changed.
+    {
+        namespace fs = std::filesystem;
+        set_env("LOOM_TRUSTED_KEYS", dir + "trusted_keys");
+        const std::string work = dir + "cache_work/";
+        fs::remove_all(work);
+        fs::create_directories(work);
+        const std::string file = work + "model.gguf", other = work + "other.gguf";
+        for (const std::string& f : {file, other}) {
+            fs::copy_file(dir + "signed.gguf", f);
+            fs::copy_file(dir + "signed.gguf.sig", f + ".sig");
+        }
+        fs::remove(cache);
+
+        // A file changed in the last 2 s is verified but not cached: its timestamps could still be those of a
+        // later write in the same clock tick.
+        loom::trust::forget_process_cache();
+        const uint64_t h0 = loom::trust::files_hashed();
+        LOOM_CHECK(loom::trust::verify_file(file).status == Status::Verified);
+        loom::trust::forget_process_cache();
+        LOOM_CHECK(loom::trust::verify_file(file).status == Status::Verified);
+        LOOM_CHECK(loom::trust::files_hashed() == h0 + 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2200));
+
+        // Settled: hashed once, then answered from the cache as a new process would be.
+        loom::trust::forget_process_cache();
+        const uint64_t h1 = loom::trust::files_hashed();
+        LOOM_CHECK(loom::trust::verify_file(file).status == Status::Verified);
+        LOOM_CHECK(loom::trust::files_hashed() == h1 + 1 && fs::exists(cache));
+        loom::trust::forget_process_cache();
+        const auto cached = loom::trust::verify_file(file);
+        LOOM_CHECK(cached.status == Status::Verified && cached.signer == "test-key-A");
+        LOOM_CHECK(loom::trust::files_hashed() == h1 + 1);
+
+        // A damaged cache costs a hash at most, never trust: lines that do not parse are skipped.
+        {
+            std::ofstream junk(cache, std::ios::app);
+            junk << "v1 not a line\nv2 1 2 3 4 5 6 7\n\n";
+        }
+        loom::trust::forget_process_cache();
+        LOOM_CHECK(loom::trust::verify_file(file).status == Status::Verified);
+        LOOM_CHECK(loom::trust::files_hashed() == h1 + 1);
+
+        // A key no longer trusted is not taken from the cache.
+        set_env("LOOM_TRUSTED_KEYS", "");
+        loom::trust::forget_process_cache();
+        LOOM_CHECK(loom::trust::verify_file(file).status == Status::UnknownSigner);
+        set_env("LOOM_TRUSTED_KEYS", dir + "trusted_keys");
+
+        // One byte rewritten in place, the size the same and the modification time put back: the change time
+        // still moves, so the file is hashed again, and refused.
+        const auto mtime = fs::last_write_time(file);
+        {
+            std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+            f.seekg(-1, std::ios::end);
+            const char last = static_cast<char>(f.get());
+            f.seekp(-1, std::ios::end);
+            f.put(static_cast<char>(last ^ 1));
+        }
+        fs::last_write_time(file, mtime);
+        LOOM_CHECK(fs::last_write_time(file) == mtime && fs::file_size(file) == fs::file_size(dir + "signed.gguf"));
+        loom::trust::forget_process_cache();
+        const uint64_t h2 = loom::trust::files_hashed();
+        LOOM_CHECK(loom::trust::verify_file(file).status == Status::Invalid);
+        LOOM_CHECK(loom::trust::files_hashed() == h2 + 1);
+
+        // LOOM_VERIFY_CACHE=off: a settled file that would be cached is hashed every time, and nothing is written.
+        set_env("LOOM_VERIFY_CACHE", "off");
+        fs::remove(cache);
+        loom::trust::forget_process_cache();
+        const uint64_t h3 = loom::trust::files_hashed();
+        LOOM_CHECK(loom::trust::verify_file(other).status == Status::Verified);
+        loom::trust::forget_process_cache();
+        LOOM_CHECK(loom::trust::verify_file(other).status == Status::Verified);
+        LOOM_CHECK(loom::trust::files_hashed() == h3 + 2 && !fs::exists(cache));
+    }
+#endif
 
     LOOM_TEST_REPORT_AND_RETURN();
 }

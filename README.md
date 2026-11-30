@@ -103,6 +103,11 @@ keys you trust: those built in, the files `LOOM_TRUSTED_KEYS` names, and `~/.con
   key you do not trust, loads with a warning. Use it for your own unsigned exports.
 * `LOOM_VERIFY=off`: no check.
 
+A machine hashes each file once: a verified file is recorded in `~/.cache/loom/verified` and not hashed again
+until it changes (`LOOM_VERIFY_CACHE=off` disables that). On a small board fed from a machine you control, you can
+also check there with `scripts/loom_sign.py verify KEYS model.gguf`, copy the file over, and run the board with
+`LOOM_VERIFY=off`.
+
 `scripts/loom_sign.py keygen NAME` makes a key pair, and `sign NAME.key model.gguf` signs your own export. The
 driver itself runs in a sandbox with no file, process or FFI access, whoever signed it
 ([ADR-147](docs/adrs/adr-147-a-models-scripts-run-in-a-sandbox.md)).

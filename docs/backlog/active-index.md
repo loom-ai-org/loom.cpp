@@ -438,12 +438,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Engine — correctness
 
-* [ ] **Signature check cost on small boards.** A verified load hashes the whole file: 15 MB/s on the Pi Zero
-  (7 s per 100 MB), 220 MB/s portable on x86. Options:
-  * a verified-file cache that persists between runs (keyed by device, inode, size and mtime);
-  * per-chunk hashing, which verifies as the weights stream;
-  * the ARMv8 SHA-256 instructions (Pi 5, Apple Silicon; the Pi 4 has none).
-  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **A voice file is not bound to its model.** A voice's `.sig` could name the model's digest, and
   `load_voice` could check it. Today each file is checked on its own. *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **A model's script can loop forever or allocate without bound.** An instruction-count hook and a memory

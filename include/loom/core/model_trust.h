@@ -72,7 +72,19 @@ struct Verification {
 // Checks `path` against `path + ".sig"`, whatever the policy. Results are kept for the process, keyed by the
 // two files' sizes and modification times and by the trusted keys, so a Device sized from a file's metadata
 // and the load that follows hash it once.
+//
+// A file that verifies is also recorded in a cache that outlives the process (Linux and macOS), so a machine
+// hashes it once, not on every run: `LOOM_VERIFY_CACHE` names the cache file, or is "off"; by default it is
+// `$XDG_CACHE_HOME/loom/verified` (`~/.cache/loom/verified`). An entry holds the file's device, inode, size,
+// modification time and change time, its SHA-256 and its signer's key id. It is used only while all five are
+// unchanged and the signer is still trusted. The change time is set by the kernel on any write and cannot be put
+// back without root, so a file rewritten after it was verified is hashed again, even with its mtime restored.
 Verification verify_file(const std::string& path);
+
+// For tests and measurements: how many files this process has hashed in full, and dropping the per-process
+// results so the next `verify_file` goes to the persistent cache or the file.
+uint64_t files_hashed();
+void forget_process_cache();
 
 // What every loader calls before it parses a GGUF: applies `policy()` to `verify_file(path)`. Throws
 // LoadError for what the policy refuses, warns on stderr for what it lets through unverified, and returns

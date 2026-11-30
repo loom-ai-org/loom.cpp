@@ -10,6 +10,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,6 +22,18 @@ extern "C" {
 #include <sstream>
 #include <system_error>
 #include <tuple>
+#include <unordered_map>
+
+// The verified-file cache needs a file's change time (ctime), which the kernel sets on every write and which no
+// unprivileged call can set back. Windows has no such field (its st_ctime is the creation time), and the browser
+// build has no persistent file system, so neither keeps one.
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#define LOOM_TRUST_PERSISTENT_CACHE 1
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 namespace loom::trust {
 
@@ -164,6 +177,8 @@ bool is_hex64(const std::string& s) {
     return true;
 }
 
+std::atomic<uint64_t> g_files_hashed{0};
+
 Verification invalid(std::string detail, std::string id = {}) {
     Verification v;
     v.status = Verification::Status::Invalid;
@@ -253,6 +268,7 @@ Verification verify_uncached(const std::string& path, const std::vector<TrustedK
         return invalid("the signed statement names no sha256 digest and size", signer->id);
     }
     uint64_t actual_size = 0;
+    g_files_hashed.fetch_add(1);
     const Sha256::Digest d = Sha256::of_file(path, &actual_size);
     const std::string actual = to_hex(d.data(), d.size());
     if (actual_size != size.get<uint64_t>() || actual != digest->get<std::string>()) {
@@ -285,6 +301,140 @@ std::map<std::tuple<std::string, std::tuple<intmax_t, intmax_t>, std::tuple<intm
          Verification>
     g_cache;
 std::set<std::string> g_warned;
+
+#ifdef LOOM_TRUST_PERSISTENT_CACHE
+// What a file is on disk, for the verified-file cache: an entry stands for these exact bytes only while all five
+// are unchanged. Rewriting the file in place changes its mtime and ctime; putting the mtime back (`touch -d`)
+// still changes the ctime; replacing the file changes its inode.
+struct FileIdentity {
+    uint64_t dev = 0, ino = 0, size = 0;
+    int64_t mtime_ns = 0, ctime_ns = 0;
+    bool operator==(const FileIdentity& o) const {
+        return dev == o.dev && ino == o.ino && size == o.size && mtime_ns == o.mtime_ns && ctime_ns == o.ctime_ns;
+    }
+};
+
+bool identity_of(const std::string& path, FileIdentity& out) {
+    struct stat st;
+    if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+#ifdef __APPLE__
+    const auto& m = st.st_mtimespec;
+    const auto& c = st.st_ctimespec;
+#else
+    const auto& m = st.st_mtim;
+    const auto& c = st.st_ctim;
+#endif
+    out.dev = static_cast<uint64_t>(st.st_dev);
+    out.ino = static_cast<uint64_t>(st.st_ino);
+    out.size = static_cast<uint64_t>(st.st_size);
+    out.mtime_ns = static_cast<int64_t>(m.tv_sec) * 1000000000 + m.tv_nsec;
+    out.ctime_ns = static_cast<int64_t>(c.tv_sec) * 1000000000 + c.tv_nsec;
+    return true;
+}
+
+// `LOOM_VERIFY_CACHE`: the cache file, or "off" for none. Default `$XDG_CACHE_HOME/loom/verified`, else
+// `~/.cache/loom/verified`.
+fs::path persistent_cache_path() {
+    if (const char* env = std::getenv("LOOM_VERIFY_CACHE"); env != nullptr && *env != '\0') {
+        return std::string(env) == "off" ? fs::path{} : fs::path(env);
+    }
+    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && *xdg != '\0') {
+        return fs::path(xdg) / "loom" / "verified";
+    }
+    const char* home = std::getenv("HOME");
+    return home != nullptr && *home != '\0' ? fs::path(home) / ".cache" / "loom" / "verified" : fs::path{};
+}
+
+struct CachedVerification {
+    std::string sha256, key_id;
+};
+
+// One line per verified file: "v1 dev ino size mtime_ns ctime_ns sha256 key_id". A later line for the same file
+// wins. A line that does not parse is skipped: the cache only ever saves a hash, so a damaged one costs time,
+// never trust.
+std::unordered_map<std::string, std::pair<FileIdentity, CachedVerification>> read_persistent(const fs::path& file) {
+    std::unordered_map<std::string, std::pair<FileIdentity, CachedVerification>> out;
+    std::ifstream in(file);
+    std::string line;
+    while (std::getline(in, line)) {
+        std::istringstream words(line);
+        std::string tag;
+        FileIdentity id;
+        CachedVerification v;
+        if (!(words >> tag >> id.dev >> id.ino >> id.size >> id.mtime_ns >> id.ctime_ns >> v.sha256 >> v.key_id) ||
+            tag != "v1" || !is_hex64(v.sha256) || v.key_id.size() != 16) {
+            continue;
+        }
+        out[std::to_string(id.dev) + ":" + std::to_string(id.ino)] = {id, v};
+    }
+    return out;
+}
+
+constexpr uintmax_t kCompactAbove = 256u << 10;
+
+void write_persistent(const fs::path& file, const FileIdentity& id, const Verification& v) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    const std::string line = "v1 " + std::to_string(id.dev) + " " + std::to_string(id.ino) + " " +
+                             std::to_string(id.size) + " " + std::to_string(id.mtime_ns) + " " +
+                             std::to_string(id.ctime_ns) + " " + v.sha256 + " " + v.key_id + "\n";
+    // One write of a short line to an O_APPEND file: processes appending at once do not interleave.
+    const int fd = ::open(file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return;  // an unwritable cache only costs time
+    const ssize_t n = ::write(fd, line.data(), line.size());
+    ::close(fd);
+    (void)n;
+    // Old lines for files that changed accumulate; past a size, keep the newest line per file.
+    if (fs::file_size(file, ec) > kCompactAbove && !ec) {
+        const auto entries = read_persistent(file);
+        const fs::path tmp = file.string() + ".tmp" + std::to_string(::getpid());
+        {
+            std::ofstream outf(tmp);
+            for (const auto& [key, e] : entries) {
+                outf << "v1 " << e.first.dev << " " << e.first.ino << " " << e.first.size << " " << e.first.mtime_ns
+                     << " " << e.first.ctime_ns << " " << e.second.sha256 << " " << e.second.key_id << "\n";
+            }
+        }
+        fs::rename(tmp, file, ec);
+        if (ec) fs::remove(tmp, ec);
+    }
+}
+
+// Whether a file's timestamps are old enough to stand for its content. The kernel stamps mtime and ctime from a
+// coarse clock (a tick of a few ms on Linux; FAT's mtime has 2 s), so a write in the same tick as the last one
+// leaves both unchanged. Seen in test_model_trust: a copy, its check and a one-byte rewrite within one tick kept
+// the same ctime. git's index has the same "racy" case and the same answer: an entry is trusted only for a file
+// last changed well before it was recorded, so that any later write lands in a later tick.
+constexpr int64_t kSettledNs = 2'000'000'000;
+
+bool settled(const FileIdentity& id) {
+    struct timespec now;
+    if (::clock_gettime(CLOCK_REALTIME, &now) != 0) return false;
+    const int64_t now_ns = static_cast<int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
+    return id.mtime_ns <= now_ns - kSettledNs && id.ctime_ns <= now_ns - kSettledNs;
+}
+
+// A cached verification of `path`, if this exact file was verified before and its signer is still trusted.
+bool persistent_lookup(const std::string& path, const std::vector<TrustedKey>& keys, Verification& out) {
+    const fs::path file = persistent_cache_path();
+    FileIdentity now;
+    if (file.empty() || !identity_of(path, now)) return false;
+    const auto entries = read_persistent(file);
+    const auto it = entries.find(std::to_string(now.dev) + ":" + std::to_string(now.ino));
+    if (it == entries.end() || !(it->second.first == now)) return false;
+    for (const TrustedKey& k : keys) {
+        if (k.id == it->second.second.key_id) {
+            out = Verification{};
+            out.status = Verification::Status::Verified;
+            out.sha256 = it->second.second.sha256;
+            out.key_id = k.id;
+            out.signer = k.name;
+            return true;
+        }
+    }
+    return false;  // verified by a key no longer trusted here: check again, and fail
+}
+#endif
 
 } // namespace
 
@@ -335,10 +485,38 @@ Verification verify_file(const std::string& path) {
         std::lock_guard<std::mutex> lock(g_cache_mutex);
         if (auto it = g_cache.find(cache_key); it != g_cache.end()) return it->second;
     }
-    Verification v = verify_uncached(path, keys);
+    Verification v;
+#ifdef LOOM_TRUST_PERSISTENT_CACHE
+    // A file this machine verified before, unchanged since, by a key still trusted: no hash (ADR-148). Only
+    // Verified results are kept; anything else is checked again, which costs at most what it cost before.
+    FileIdentity before;
+    const bool known = identity_of(path, before);
+    if (persistent_lookup(path, keys, v)) {
+        std::lock_guard<std::mutex> lock(g_cache_mutex);
+        g_cache[cache_key] = v;
+        return v;
+    }
+    v = verify_uncached(path, keys);
+    FileIdentity after;
+    // Kept only when the file did not change while it was hashed, and last changed long enough ago that a later
+    // write must change its timestamps.
+    if (v.status == Verification::Status::Verified && known && identity_of(path, after) && after == before &&
+        settled(before)) {
+        if (const fs::path file = persistent_cache_path(); !file.empty()) write_persistent(file, before, v);
+    }
+#else
+    v = verify_uncached(path, keys);
+#endif
     std::lock_guard<std::mutex> lock(g_cache_mutex);
     g_cache[cache_key] = v;
     return v;
+}
+
+uint64_t files_hashed() { return g_files_hashed.load(); }
+
+void forget_process_cache() {
+    std::lock_guard<std::mutex> lock(g_cache_mutex);
+    g_cache.clear();
 }
 
 void check_file(const std::string& path, const char* what) {

@@ -76,7 +76,29 @@ needs the file parsed first would expose that parser to every unverified file.
      and `web/test/trust.mjs` set each policy themselves.
 
    Any other value is an error, so a misspelt policy never quietly becomes a weaker one.
-6. **Signing is `scripts/loom_sign.py`** (`keygen`, `sign`, `verify`, `keyid`), on Python's `cryptography`.
+6. **A machine hashes a file once** (Linux, macOS). A file that verifies is recorded in a cache that outlives
+   the process: `~/.cache/loom/verified`, `$XDG_CACHE_HOME`, or the file `LOOM_VERIFY_CACHE` names, which can
+   also be `off`. An entry holds the file's device, inode, size, mtime and ctime, its SHA-256 and its signer's
+   key id. It answers only while all five match and the signer is still trusted.
+   * The ctime is what makes it safe. The kernel sets it on every write, and an unprivileged process cannot put
+     it back, so a file rewritten in place is hashed again even with its mtime restored.
+   * Only files whose mtime and ctime are at least 2 s old are recorded. Timestamps come from a coarse clock
+     (one tick is a few ms, and FAT's mtime has 2 s), and a write in the same tick changes neither. This is
+     git's "racy index" rule, for the same reason.
+   * Only Verified results are kept. Damaged lines are skipped, so a bad cache costs a hash, never trust.
+   * Anyone who can write to the user's cache can already run code as that user, so the cache adds no way in.
+   * There is no cache on Windows (its `st_ctime` is the creation time) or in the browser (no persistent file
+     system).
+
+   This answers the cost on small boards without turning the check off there. The Pi Zero pays its 15 MB/s
+   once per file, not on every run.
+7. **Checking upstream instead.** A board fed from a machine the user controls can skip the check entirely:
+   check on that machine with `scripts/loom_sign.py verify KEYS FILE` (the same check, in Python), copy the
+   file over, and run the board with `LOOM_VERIFY=off`. ADR-147's sandbox still applies there, since it costs
+   nothing. The default does not depend on the build. The documented Pi workflow downloads on the board itself
+   (`from_pretrained` on the ARMv6 wheel), where an `off` default would leave the least protected device
+   unchecked without saying so.
+8. **Signing is `scripts/loom_sign.py`** (`keygen`, `sign`, `verify`, `keyid`), on Python's `cryptography`.
    Its `verify` is a second implementation of the engine's check. The CI fixtures are signed with it and checked
    by the C++ one.
 
@@ -91,15 +113,19 @@ needs the file parsed first would expose that parser to every unverified file.
 | Sabotage: Ed25519 check always true / digest not compared / `load_metadata` not checked / one SHA-NI constant changed | 41/43, 37/43, red, red |
 | Throughput, 2.39 GB file in page cache, Ryzen 3 3250U | 714-866 MB/s with SHA-NI (2.8-3.4 s), 220 MB/s portable; equal to `sha256sum` |
 | Throughput, Pi Zero W, 32 MB in RAM, portable | 15 MB/s: about 0.9 s for Citrinet-256's 13 MB, 7 s for 100 MB |
+| `loom_cli`, Qwen3 2.39 GB signed (`--n-predict 1`, dev box) | `off` 1.99-2.01 s; `require` first run 5.07 s, then 1.96 and 1.93 s from the cache |
+| Cache, in `test_model_trust` | a settled file is hashed once; one byte rewritten with size and mtime restored is hashed again and refused; a key no longer trusted is not taken from the cache; junk lines are skipped; `LOOM_VERIFY_CACHE=off` hashes every time. 61/61 |
+| Cache sabotage: ctime not compared / no 2 s rule / an untrusted key taken | 59/61, 4 checks fail, 60/61 |
 
 ## Consequences
 
 * **Positive:** a file that changed after it was signed never reaches the parser. Under `require`, neither
   does a file from a publisher the user has not chosen to trust.
 * **Positive:** the published zoo is signed without re-exporting it. Each file gains a `.sig` beside it.
-* **Negative:** every verified load hashes the whole file. That is 3 s for a 2.4 GB LLM on the dev box, and
-  on the Pi Zero about 7 s per 100 MB. A verified-file cache that persists between runs, or per-chunk hashing,
-  is a follow-up item. Neither is done here.
+* **Negative:** the first verified load of a file on a machine hashes all of it: 3 s for a 2.4 GB LLM on the
+  dev box, about 7 s per 100 MB on the Pi Zero. Later loads cost nothing (decision 6), except on Windows and in
+  the browser, which keep no cache. ARMv8's SHA-256 instructions (Pi 5, Apple Silicon) would make the first load
+  faster there; the Pi 4 has none.
 * **Negative:** an export must be signed again after any change, or its `.sig` deleted, or it is refused.
 * **Negative, until the zoo is signed:** under the `require` default, every published file is refused,
   because none has a `.sig` and no key is built in yet. That includes the web demo's Hub models, loom-py's
