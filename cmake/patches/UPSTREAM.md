@@ -2398,6 +2398,40 @@ Warm wall time is unchanged within run-to-run noise (Gemma-3-270M F32 chat, 24 t
 against 3.35 s; the two TTS files about 1.7 s either way), since these small models are dispatch-bound
 on an iGPU. Not measured: a large F32 GEMM's throughput with f32 tiles on a discrete GPU.
 
+## PR 61 — `cpu`: `ggml_threadpool_pause`/`resume` in the proc-address table, and a pause can strand a graph
+
+*(`cmake/patches/ggml-0066-cpu-threadpool-pause-resume-proc-address.patch`, independent of the others)*
+
+**Problem.** `ggml_backend_cpu_set_threadpool` pauses the pool it replaces. If another thread is inside
+`ggml_graph_compute` on that pool, the pause can land between the kickoff's `n_graph` store and a
+worker's next poll. `ggml_graph_compute_thread_ready` returns true on `pause` before it reads `n_graph`,
+so that worker goes to sleep in `while (threadpool->pause)` with the graph unclaimed. The caller is
+already past the kickoff (the only place that resumes a paused pool), so it waits at the first barrier
+forever, with every other worker spinning. loom swaps its persistent pool off the backend in a
+`pthread_atfork` prepare handler (ADR-146), and a fork from one thread while another computed hung
+at 4 threads on a Core Ultra 9 285K (measured below). The way out is to resume the pool once it is off
+the backend, but `ggml_threadpool_pause`/`resume` are not in `ggml_backend_cpu_get_proc_address`, so a
+`GGML_BACKEND_DL` build (loom-py's) cannot call them.
+
+**Change.** Two more names in that table, after `ggml_backend_cpu_set_threadpool`. That is all the patch
+does. The race itself is upstream's to fix if it wants to: either `set_threadpool` should not pause a
+pool that is mid-graph, or `ggml_graph_compute_thread_ready` should claim a pending `n_graph` before it
+honours `pause`.
+
+**Measured** (285K; a compute thread loops a matmul while the main thread forks and the child computes):
+
+| | forks | parent computes | result |
+|---|---:|---:|---|
+| detach only, 4 threads, poll 50 | — | — | hung in 4 of 14 runs of 2-20 s |
+| detach only, 4 threads, poll 0 | — | — | hung in 6 of 6 runs of 2 s |
+| detach + resume, 4 threads, poll 50, 60 s | 21,952 | 1.86M | all right, no hang |
+| detach + resume, 4 threads, poll 0, 3 x 20 s | 27,114 | 1.80M | all right, no hang |
+| detach + resume, 24 threads, poll 50, 60 s | 191 | 214k | all right, no hang |
+
+A worker asleep after the last graph is slow to poll, which widens the window: hence poll 0 hangs at
+once. loom's CI test (`test_cpu_threadpool`) forks for 2 s against a poll-0 pool and fails 5 runs of 5
+without the resume.
+
 ## Not a PR here, but upstream should know: `ggml_get_n_tasks` no longer decides what it looks like it decides
 
 **No patch in this directory depends on this.** It was found by loom P4.25, which built a patch on the
