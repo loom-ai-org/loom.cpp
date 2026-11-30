@@ -142,10 +142,11 @@ int default_cpu_thread_count();
 // A sweep computes one small graph per timestep (an LSTM cell is a 4H x (in + H) matrix-vector product and
 // a few elementwise ops), and ggml's CPU backend, holding no threadpool, CREATED one for every compute and
 // joined it after (`ggml_graph_compute`'s disposable pool) -- so N threads cost N - 1 thread creations per
-// timestep for work one core does in microseconds. That was the measurement below; a Device now keeps a
-// persistent pool (ADR-146), and whether more than one thread pays for a sweep with it is not measured yet. Paradee's six BiLSTMs are ~1480 such graphs: on the Pi 4
-// the whole synthesis took 1.50 s at four threads, 1.14 s at two and 1.55 s at one, before this. A thread
-// count changes no number here: ggml splits a product's ROWS across threads, never its reduction.
+// timestep for work one core does in microseconds. That was the measurement below; a Device can now keep a
+// persistent pool (ADR-146, above 8 threads), and whether more than one thread pays for a sweep with it
+// is not measured yet. Paradee's six BiLSTMs are ~1480 such graphs: on the Pi 4 the whole synthesis took
+// 1.50 s at four threads, 1.14 s at two and 1.55 s at one, before this. A thread count changes no number
+// here: ggml splits a product's ROWS across threads, never its reduction.
 int recurrent_cpu_thread_count();
 
 class CpuThreadPool;
@@ -170,8 +171,9 @@ private:
     CpuThreadPool* detached_ = nullptr;
 };
 
-// Whether a Device opened right now gives each CPU backend a persistent threadpool (ADR-146). On by
-// default; `LOOM_CPU_POOL=0` turns it off, and so does a thread count of 1, which has no workers to keep.
+// Whether a Device opened right now gives each CPU backend a persistent threadpool (ADR-146): by default
+// when it runs more than 8 threads (`default_cpu_thread_count()`), whatever the count with
+// `LOOM_CPU_POOL=1`, never with `LOOM_CPU_POOL=0`, and never at one thread, which has no workers to keep.
 // Exposed so a host can report it and a test can check it.
 //
 // Without a pool, ggml's CPU backend creates its N - 1 workers at every graph compute and joins them at
