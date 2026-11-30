@@ -93,6 +93,19 @@ int thread_count() {
     }
     return n;
 }
+
+// Whether the thread count reaches `want` within two seconds. A thread that has just exited can still be listed
+// in /proc/self/task for a moment: on the 2-core dev box under a parallel `ctest -j4`, a single read failed one
+// run in about thirty, right after ggml's disposable pool joined its workers.
+bool thread_count_settles_at(int want) {
+    int got = 0;
+    for (int i = 0; i < 2000; ++i) {
+        if ((got = thread_count()) == want) return true;
+        usleep(1000);
+    }
+    std::fprintf(stderr, "thread count %d, want %d\n", got, want);
+    return false;
+}
 #endif
 
 } // namespace
@@ -125,7 +138,7 @@ int main() {
         const int before = thread_count();
         loom::Device device = loom::Device::open("cpu");
         LOOM_CHECK(matmul_is_right(device.backends().primary));
-        LOOM_CHECK(thread_count() == before);
+        LOOM_CHECK(thread_count_settles_at(before));
     }
 #endif
 
@@ -141,7 +154,7 @@ int main() {
         LOOM_CHECK(matmul_is_right(cpu));
 #ifdef __linux__
         // The three workers outlive the compute. With ggml's disposable pool they are joined at its end.
-        LOOM_CHECK(thread_count() == before + 3);
+        LOOM_CHECK(thread_count_settles_at(before + 3));
 #endif
         {
             // A one-thread sweep (ADR-136) on the pool's first worker.
@@ -163,7 +176,7 @@ int main() {
         // The parent's pool is back on its backend after the fork.
         LOOM_CHECK(matmul_is_right(cpu));
 #ifdef __linux__
-        LOOM_CHECK(thread_count() == before + 3);
+        LOOM_CHECK(thread_count_settles_at(before + 3));
 #endif
 
         // Forks from this thread while another computes on a pool, for two seconds. The handler's detach
