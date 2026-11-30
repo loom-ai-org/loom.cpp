@@ -171,6 +171,11 @@ int main() {
         LOOM_CHECK_THROWS(loom::GgufModel::load(dir + "unsigned.gguf", backend.get()), loom::LoadError);
     }
 
+    // Unset or empty is require, the default.
+    set_env("LOOM_VERIFY", "");
+    LOOM_CHECK(loom::trust::policy() == loom::trust::Policy::Require);
+    LOOM_CHECK(!loads(dir + "unsigned.gguf"));
+
     // off: nothing is checked, not even a broken signature.
     set_env("LOOM_VERIFY", "off");
     LOOM_CHECK(loads(dir + "tampered.gguf"));

@@ -14,7 +14,7 @@ const log = (line) => {
   post("/log", line);
 };
 try {
-  const loom = await init({ flavour: params.get("flavour") || "auto" });
+  const loom = await init({ flavour: params.get("flavour") || "auto", env: { LOOM_VERIFY: "off" } });  // unsigned exports
   const devices = (await loom.devices()).map((d) => `${d.name} (${d.description})`);
   log(`loom web gate in ${navigator.userAgent.match(/Chrom\S+/)?.[0]}: ${loom.flavour} build, devices ${devices.join(", ")}`);
   const ref = await (await fetch("/ref/reference.json")).json();

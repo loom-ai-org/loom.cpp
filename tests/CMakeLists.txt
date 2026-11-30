@@ -2339,3 +2339,11 @@ add_executable(test_e2e_qwen3_asr_stream gate/test_e2e_qwen3_asr_stream.cpp)
 target_link_libraries(test_e2e_qwen3_asr_stream PRIVATE loom::engine)
 add_test(NAME test_e2e_qwen3_asr_stream COMMAND test_e2e_qwen3_asr_stream)
 set_tests_properties(test_e2e_qwen3_asr_stream PROPERTIES LABELS gate SKIP_RETURN_CODE 77)
+
+# Every test loads unsigned files (fixtures generated here, gate exports), and the default policy refuses them
+# (ADR-148). So the suite runs with LOOM_VERIFY=off; test_model_trust and web/test/trust.mjs set each policy
+# themselves.
+get_property(loom_all_tests DIRECTORY PROPERTY TESTS)
+foreach(loom_test IN LISTS loom_all_tests)
+    set_property(TEST ${loom_test} APPEND PROPERTY ENVIRONMENT LOOM_VERIFY=off)
+endforeach()

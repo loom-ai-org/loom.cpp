@@ -54,9 +54,9 @@ cannot assume.
 The engine checks a model file against its detached signature before reading it, as natively (ADR-148).
 `loadModel(url)` and `loadVoice(url)` fetch `<url>.sig` beside the file when it exists. For a model given as
 bytes, pass `signature` (bytes, a URL or a path). `init({trustedKeys})` gives the engine keys to trust: a
-trusted_keys file's text, or its `ed25519 <base64 key> name` lines. `init({env: {LOOM_VERIFY: "require"}})`
-loads only files signed by a trusted key; the default, `warn`, refuses a file that fails its signature and
-loads an unsigned one with a warning.
+trusted_keys file's text, or its `ed25519 <base64 key> name` lines. By default only files signed by a trusted key load;
+`init({env: {LOOM_VERIFY: "warn"}})` also loads an unsigned file, with a warning, and still refuses one that
+fails its signature.
 
 ## Building
 

@@ -91,7 +91,8 @@ if (typeof process !== "undefined" && import.meta.url === new URL(process.argv[1
     const { installNodeWebGPU } = await import("./node_webgpu.mjs");
     console.log(`WebGPU in Node: ${(await installNodeWebGPU()) ?? "none (npm install in web/ for Dawn)"}`);
   }
-  const loom = await init({ flavour });
+  // The fixtures are unsigned exports; web/test/trust.mjs tests the signature check (ADR-148).
+  const loom = await init({ flavour, env: { LOOM_VERIFY: "off" } });
   const ref = JSON.parse(await readFile(path.join(refDir, "reference.json"), "utf8"));
   const read = async (p) => new Uint8Array(await readFile(path.isAbsolute(p) ? p : path.join(refDir, p)));
   console.log(`loom web gate: ${loom.flavour} build, devices ${(await loom.devices()).map((d) => d.name).join(", ")}`);

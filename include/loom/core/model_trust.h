@@ -24,8 +24,8 @@
 // Policy, `LOOM_VERIFY`:
 //   off      nothing is checked.
 //   warn     a file that does not match its signature is refused; an unsigned file, or one signed by a key
-//            not trusted here, loads with a warning. The default.
-//   require  only a file signed by a trusted key loads.
+//            not trusted here, loads with a warning.
+//   require  only a file signed by a trusted key loads. The default.
 
 #include <cstdint>
 #include <string>

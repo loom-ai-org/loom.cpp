@@ -1189,7 +1189,8 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Packaging & release
 
-* [ ] **Sign the zoo (ADR-148).** The maintainer runs `scripts/loom_sign.py keygen` for the loom-ai-org key and
+* [ ] **Sign the zoo (ADR-148). Blocks the next release:** the engine's default is `LOOM_VERIFY=require`,
+  so an unsigned published file is refused. The maintainer runs `scripts/loom_sign.py keygen` for the loom-ai-org key and
   keeps the secret half. Its public line goes in `kBuiltInKeys` (`src/core/model_trust.cpp`). Then sign every
   published GGUF and voice file and upload the `.sig` files beside them (an upload: the maintainer's go).
   *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*

@@ -70,7 +70,10 @@ needs the file parsed first would expose that parser to every unverified file.
    * `off`: nothing is checked.
    * `warn`: a file that fails its signature is refused; an unsigned file, or one by a key not trusted here,
      loads with a warning.
-   * `require`: only a file signed by a trusted key loads.
+   * `require`: only a file signed by a trusted key loads. **This is the default.** A host that loads unsigned
+     files on purpose (a developer's own export, a test suite) says so with `warn` or `off`. The test suites
+     run with `off` (ctest sets it for every test; the web tests pass it to `init`), and `test_model_trust`
+     and `web/test/trust.mjs` set each policy themselves.
 
    Any other value is an error, so a misspelt policy never quietly becomes a weaker one.
 6. **Signing is `scripts/loom_sign.py`** (`keygen`, `sign`, `verify`, `keyid`), on Python's `cryptography`.
@@ -98,6 +101,13 @@ needs the file parsed first would expose that parser to every unverified file.
   on the Pi Zero about 7 s per 100 MB. A verified-file cache that persists between runs, or per-chunk hashing,
   is a follow-up item. Neither is done here.
 * **Negative:** an export must be signed again after any change, or its `.sig` deleted, or it is refused.
+* **Negative, until the zoo is signed:** under the `require` default, every published file is refused,
+  because none has a `.sig` and no key is built in yet. That includes the web demo's Hub models, loom-py's
+  `from_pretrained`, and `loom_cli` on a downloaded file. So a release built from this needs the hub item
+  "Sign the zoo" done first.
+* **Negative:** a developer's own fresh export is refused until it is signed (`scripts/loom_sign.py`, with
+  their key in `~/.config/loom/trusted_keys`) or loaded with `LOOM_VERIFY=warn`. The refusal message says
+  both.
 * **Limits:**
   * A signature says who published a file, not that it is benign. ADR-147's sandbox is what limits a signed
     file too.

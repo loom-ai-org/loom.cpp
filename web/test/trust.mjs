@@ -52,8 +52,15 @@ check("require: bytes with no signature are refused", r.includes("has no signatu
 r = await attempt(strict, `${dir}/signed.gguf`, { signature: false });
 check("require: signature: false sends none", r.includes("has no signature"), r.slice(0, 120));
 
-// warn (the default): an unsigned file loads, a tampered one does not.
-const lenient = await init({ flavour, trustedKeys });
+// The default is require: an unsigned file is refused with no env at all.
+const plain = await init({ flavour, trustedKeys });
+r = await attempt(plain, `${dir}/unsigned.gguf`);
+check("default: an unsigned file is refused", r.includes("has no signature"), r.slice(0, 120));
+r = await attempt(plain, `${dir}/signed.gguf`);
+check("default: a file signed by a trusted key loads", r.startsWith("loaded"), r);
+
+// warn: an unsigned file loads, a tampered one does not.
+const lenient = await init({ flavour, env: { LOOM_VERIFY: "warn" }, trustedKeys });
 r = await attempt(lenient, `${dir}/unsigned.gguf`);
 check("warn: an unsigned file loads", r.startsWith("loaded"), r);
 r = await attempt(lenient, `${dir}/tampered.gguf`);

@@ -10,7 +10,8 @@
 import { init } from "../dist/loom.mjs";
 
 const [file, flavour = "cpu"] = process.argv.slice(2);
-const loom = await init({ flavour });
+// The fixtures are unsigned exports; web/test/trust.mjs tests the signature check (ADR-148).
+const loom = await init({ flavour, env: { LOOM_VERIFY: "off" } });
 const model = await loom.loadModel(file);
 
 const warnings = [];

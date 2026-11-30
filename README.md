@@ -98,9 +98,9 @@ A model file carries code (its driver script), so the engine checks who publishe
 `model.gguf` is signed by a detached `model.gguf.sig` (Ed25519 over the file's SHA-256), checked against the
 keys you trust: those built in, the files `LOOM_TRUSTED_KEYS` names, and `~/.config/loom/trusted_keys`.
 
-* `LOOM_VERIFY=warn` (the default): a file that does not match its signature is refused. An unsigned file, or
-  one signed by a key you do not trust, loads with a warning.
-* `LOOM_VERIFY=require`: only files signed by a trusted key load.
+* `LOOM_VERIFY=require` (the default): only files signed by a trusted key load.
+* `LOOM_VERIFY=warn`: a file that does not match its signature is refused. An unsigned file, or one signed by a
+  key you do not trust, loads with a warning. Use it for your own unsigned exports.
 * `LOOM_VERIFY=off`: no check.
 
 `scripts/loom_sign.py keygen NAME` makes a key pair, and `sign NAME.key model.gguf` signs your own export. The

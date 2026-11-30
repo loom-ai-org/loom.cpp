@@ -13,7 +13,8 @@ if (flavour === "webgpu") {
   const { installNodeWebGPU } = await import("./node_webgpu.mjs");
   console.log(`WebGPU in Node: ${(await installNodeWebGPU()) ?? "none (npm install in web/ for Dawn)"}`);
 }
-const loom = await init({ flavour });
+// The fixtures are unsigned exports; web/test/trust.mjs tests the signature check (ADR-148).
+const loom = await init({ flavour, env: { LOOM_VERIFY: "off" } });
 const model = await loom.loadModel(file);
 const ref = (key) => JSON.parse(model._h.kvStr(key)).map((v) => (sabotage ? v + 1e-3 : v));
 const sequence = ref("test.sequence").map((v) => (sabotage ? v - 1e-3 : v));

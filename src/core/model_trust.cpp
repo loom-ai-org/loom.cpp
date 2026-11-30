@@ -47,7 +47,9 @@ constexpr const char* kRevokedKeyIds[] = {
 // A signature file is a few hundred bytes. Anything far larger is not one, and is not handed to the parser.
 constexpr uintmax_t kMaxSignatureBytes = 1u << 16;
 
-constexpr Policy kDefaultPolicy = Policy::Warn;
+// require: a file reaches the parser and its driver only when a trusted key signed it (ADR-148). warn was the
+// default while the zoo was being signed; a host that loads unsigned files on purpose says so.
+constexpr Policy kDefaultPolicy = Policy::Require;
 
 bool base64_decode(const std::string& in, std::string& out) {
     auto value = [](char c) -> int {
