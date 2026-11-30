@@ -47,7 +47,8 @@ has WASM SIMD kernels. What stood between the engine and a browser was not ggml:
    headers), and a library cannot assume one. `default_cpu_thread_count` returns 1 without pthreads.
 5. **A phoneme-input TTS takes `phonemes` or a `phonemize` callback in the browser.** loom-py's
    phonemisers are Python. A vocabulary front end (Pocket-TTS, Soprano, Supertonic, ...) takes text as
-   it does in Python.
+   it does in Python. A phoneme voice that carries its rule-based phonemizer takes text as well, through
+   the engine's `Tokenizer::phonemize` ([ADR-145](adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)).
 
 ## Options not taken
 
