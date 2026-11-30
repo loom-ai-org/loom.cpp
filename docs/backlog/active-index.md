@@ -1,7 +1,7 @@
 ---
 type: index
 category: backlog
-last_updated: 2026-11-29
+last_updated: 2026-11-30
 ---
 
 # Active Ledger — Open Work Across All Three Repos
@@ -492,6 +492,24 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
   Kit on the workstation: `/mnt/datasets/loom-chatterbox-prof/` (the English checkpoint, `torch_baseline.py`,
   `timer_patch.py` for per-module wall times in the bridge, `mm_bench.cpp`); a re-export takes ~100 s.
+
+* [ ] **A thread budget for a process that runs several Devices** (2026-11-30). Every `Device::open` takes
+  `default_cpu_thread_count()`, all the physical cores in its affinity mask, whatever other Devices in the process
+  already hold. When the threads of Devices computing at the same time add up to more than the cores, ggml's
+  spin barrier collapses: on the 24-core workstation two 24-thread Devices on two host threads were 400-860x
+  slower per call than one, with the persistent pool on or off
+  ([ADR-146](../adrs/adr-146-a-device-gives-its-cpu-backend-a-persistent-threadpool.md#measurements), the several
+  Devices table). Split by hand (2 x 12, 4 x 6) they run normally. Today a C++ host has to know to set
+  `LOOM_N_THREADS`. loom-py is not exposed through threads, since it holds the GIL through a compute, but
+  separate processes are: a `multiprocessing` pool of 5 processes at 24 threads each never finished.
+  Options to weigh, after measuring which hosts actually run several Devices:
+  * a process-wide count that `Device::open` draws from and `~Device` returns, so the second Device gets what
+    is left (and what does the first one get back when the second closes?);
+  * a public `Device::open` thread count, so the host splits the cores explicitly;
+  * shrinking only while two Devices compute at once, which ggml's threadpool can't do without a new pool.
+
+  Across processes none of these helps. There the answer is the affinity mask, which the default already
+  honours. Write it down for the server and multiprocessing cases (`taskset`, or `LOOM_N_THREADS` per worker).
 
 * [ ] **P4.35/P4.36 follow-ups.** P4.35-P4.39 are merged (#89-#93, 2026-10-23), and their record is
   [Epic-05](../epics/epic-05-edge-performance.md#p435-p439-whisper-small-on-the-raspberry-pi-4-per-op-2026-10-22), ADR-082 and ADR-083. Two things are still open. (1) A job owning
