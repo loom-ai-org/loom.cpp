@@ -1,0 +1,106 @@
+---
+type: adr
+status: accepted
+date: 2026-11-30
+domain: packaging
+tags: [security, signing, ed25519, sha256, dsse, in-toto, distribution]
+supersedes: []
+---
+
+# ADR-148: A Model File Is Checked Against Its Signature Before It Is Parsed
+
+Serves [Epic-08](../epics/epic-08-packaging-and-release.md). Pairs with
+[ADR-147](adr-147-a-models-scripts-run-in-a-sandbox.md): this ADR says who published a file, and ADR-147 limits
+what any file can do.
+
+## Context
+
+Models reach users as GGUFs on the Hugging Face Hub, through loom-py's `from_pretrained`, `loom_cli` and the
+browser build. Nothing tied a file to its publisher. A file changed on its way to the user, or a look-alike
+upload, loaded like the original, and before ADR-147 its driver could run commands.
+
+The engine also parses what it is given with ggml's GGUF parser, whose memory safety is ggml's. A check that
+needs the file parsed first would expose that parser to every unverified file.
+
+## Options
+
+* **Hugging Face's own hashes.** The Hub records a SHA-256 for every LFS file. That shows the bytes are the ones
+  on the Hub, not who put them there, and it covers neither local files nor other hosts.
+* **A signature inside the GGUF**, as a metadata key. It needs the file parsed before it is verified, or a
+  canonical form of the GGUF that leaves the signature key out. Every published file would also have to be
+  re-exported. Rejected.
+* **Sigstore keyless signing in the engine** (an OIDC identity plus a transparency log). Checking it needs X.509
+  chains and Rekor inclusion proofs, which is too much for an engine that runs on a Pi Zero and in a browser.
+  It can sit on the publishing side, outside the engine.
+* **The OpenSSF model-signing format as is.** Its key-based mode is built around ECDSA and certificates.
+  This ADR uses the same layers (an in-toto Statement in a DSSE envelope), so moving to it later changes the
+  key type, not the shape.
+* **A detached Ed25519 signature over an in-toto Statement naming the file's SHA-256, checked before parsing.**
+  Chosen.
+
+## Decision
+
+1. **The file and its signature.** `x.gguf` is signed by `x.gguf.sig` beside it:
+   * a DSSE envelope, `payloadType` `application/vnd.in-toto+json`;
+   * its payload, an in-toto Statement v1 with one subject (the file's SHA-256), predicate type
+     `https://github.com/loom-ai-org/loom.cpp/model-signature/v1`, and the file's size as the predicate;
+   * an Ed25519 signature over DSSE's PAE, with the key id (the first 16 hex digits of the SHA-256 of the
+     public key).
+
+   The format is written out in `include/loom/core/model_trust.h`. Because the signature is detached, the
+   published files can be signed as they are, with no re-export.
+2. **Checked before the parser.** `GgufModel::load`, `GgufModel::load_metadata` and `load_voice` call
+   `trust::check_file` before `gguf_init_from_file`:
+   1. read the `.sig` (at most 64 KB);
+   2. check the signature against the trusted keys;
+   3. only then hash the file and compare its digest and size.
+
+   A process keeps its results, keyed by both files' sizes and modification times and by the trusted keys.
+   So the metadata read that sizes a Device and the load that follows hash a file once.
+3. **Ed25519 from Monocypher, SHA-256 of our own.**
+   * Ed25519 is Monocypher 4.0.2's `crypto_ed25519_check` (RFC 8032; BSD-2-Clause or CC0; two C files fetched
+     by hash). The engine only verifies and never holds a secret key.
+   * SHA-256 is `loom::Sha256`, with the x86 SHA extensions where the CPU has them.
+4. **Trusted keys.**
+   * Built in: the loom-ai-org key, once its holder generates it. The list is empty until then.
+   * The files `LOOM_TRUSTED_KEYS` names. A file named there that is missing is an error.
+   * The user's own `~/.config/loom/trusted_keys` (or `$XDG_CONFIG_HOME`, or `%APPDATA%` on Windows).
+   * A compiled-in revocation list overrides all of them.
+5. **Policy, `LOOM_VERIFY`.**
+   * `off`: nothing is checked.
+   * `warn`: a file that fails its signature is refused; an unsigned file, or one by a key not trusted here,
+     loads with a warning.
+   * `require`: only a file signed by a trusted key loads.
+
+   Any other value is an error, so a misspelt policy never quietly becomes a weaker one.
+6. **Signing is `scripts/loom_sign.py`** (`keygen`, `sign`, `verify`, `keyid`), on Python's `cryptography`.
+   Its `verify` is a second implementation of the engine's check. The CI fixtures are signed with it and checked
+   by the C++ one.
+
+## Measured
+
+| Check | Result |
+| :--- | :--- |
+| SHA-256, FIPS 180-4 vectors, both compressions | match |
+| SHA extensions against portable, every length 0 to 1,100 bytes, whole and in uneven pieces | identical |
+| Ed25519, RFC 8032 vectors 1 and 2, and each with one bit flipped | accept, then reject |
+| `test_model_trust`, 9 fixture files signed in Python, verdicts and the three policies | 43/43 |
+| Sabotage: Ed25519 check always true / digest not compared / `load_metadata` not checked / one SHA-NI constant changed | 41/43, 37/43, red, red |
+| Throughput, 2.39 GB file in page cache, Ryzen 3 3250U | 714-866 MB/s with SHA-NI (2.8-3.4 s), 220 MB/s portable; equal to `sha256sum` |
+| Throughput, Pi Zero W, 32 MB in RAM, portable | 15 MB/s: about 0.9 s for Citrinet-256's 13 MB, 7 s for 100 MB |
+
+## Consequences
+
+* **Positive:** a file that changed after it was signed never reaches the parser. Under `require`, neither
+  does a file from a publisher the user has not chosen to trust.
+* **Positive:** the published zoo is signed without re-exporting it. Each file gains a `.sig` beside it.
+* **Negative:** every verified load hashes the whole file. That is 3 s for a 2.4 GB LLM on the dev box, and
+  on the Pi Zero about 7 s per 100 MB. A verified-file cache that persists between runs, or per-chunk hashing,
+  is a follow-up item. Neither is done here.
+* **Negative:** an export must be signed again after any change, or its `.sig` deleted, or it is refused.
+* **Limits:**
+  * A signature says who published a file, not that it is benign. ADR-147's sandbox is what limits a signed
+    file too.
+  * A voice file is checked on its own; nothing yet binds it to the model it was made for.
+  * The `.sig` subject's name is not checked, because caches and the browser rename files. The digest
+    identifies the file.

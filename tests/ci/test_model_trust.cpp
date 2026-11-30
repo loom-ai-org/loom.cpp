@@ -1,0 +1,191 @@
+// A model file is checked against its detached signature before it is parsed (ADR-148).
+//
+// Three layers, each against an oracle that is not this code:
+//   * SHA-256 against FIPS 180-4's vectors, and the x86 SHA-extension path against the portable one at every
+//     length from 0 to 1,100 bytes, whole and in uneven pieces;
+//   * Ed25519 against RFC 8032's test vectors 1 and 2 (Monocypher's `crypto_ed25519_check`);
+//   * the policy against tests/fixtures/make_signed_gguf.py's files, signed by a second implementation
+//     (scripts/loom_sign.py, Python's `cryptography`), whose verdicts that script already checked in Python.
+
+#include "test_util.h"
+
+#include "loom/loom.h"
+#include "loom/core/model_trust.h"
+#include "loom/core/sha256.h"
+
+#include "cpu_backend.h"
+
+extern "C" {
+#include "monocypher-ed25519.h"
+}
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+void set_env(const char* name, const std::string& value) {
+#ifdef _WIN32
+    _putenv_s(name, value.c_str());
+#else
+    setenv(name, value.c_str(), 1);
+#endif
+}
+
+std::string hex(const loom::Sha256::Digest& d) { return loom::to_hex(d.data(), d.size()); }
+
+std::vector<uint8_t> from_hex(const std::string& h) {
+    std::vector<uint8_t> out(h.size() / 2);
+    for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<uint8_t>(std::stoi(h.substr(2 * i, 2), nullptr, 16));
+    return out;
+}
+
+void sha256_vectors() {
+    struct {
+        std::string message;
+        const char* digest;
+    } vectors[] = {
+        {"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+        {"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+        {"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"},
+        {std::string(1000000, 'a'), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"},
+    };
+    for (bool accelerated : {true, false}) {
+        loom::Sha256::use_accelerated(accelerated);
+        for (const auto& v : vectors) LOOM_CHECK(hex(loom::Sha256::of(v.message.data(), v.message.size())) == v.digest);
+    }
+    loom::Sha256::use_accelerated(true);
+    std::fprintf(stderr, "sha256: x86 SHA extensions %s on this CPU\n", loom::Sha256::accelerated() ? "used" : "absent");
+
+    // The two compressions agree at every length across many block boundaries, hashed whole and in pieces.
+    std::vector<uint8_t> data(1100);
+    uint32_t x = 12345;
+    for (uint8_t& b : data) b = static_cast<uint8_t>((x = x * 1103515245u + 12345u) >> 16);
+    int mismatches = 0;
+    for (size_t n = 0; n <= data.size(); ++n) {
+        loom::Sha256::use_accelerated(false);
+        const auto portable = loom::Sha256::of(data.data(), n);
+        loom::Sha256::use_accelerated(true);
+        loom::Sha256 pieces;
+        for (size_t at = 0, step = 1; at < n; at += step, step = step % 97 + 13) {
+            pieces.update(data.data() + at, std::min(step, n - at));
+        }
+        if (pieces.finish() != portable || loom::Sha256::of(data.data(), n) != portable) ++mismatches;
+    }
+    LOOM_CHECK(mismatches == 0);
+}
+
+void ed25519_vectors() {
+    struct {
+        const char* public_key;
+        const char* message;
+        const char* signature;
+    } vectors[] = {
+        {"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "",
+         "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe"
+         "24655141438e7a100b"},
+        {"3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72",
+         "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302a"
+         "eeb00d291612bb0c00"},
+    };
+    for (const auto& v : vectors) {
+        const auto pk = from_hex(v.public_key), msg = from_hex(v.message);
+        auto sig = from_hex(v.signature);
+        LOOM_CHECK(crypto_ed25519_check(sig.data(), pk.data(), msg.data(), msg.size()) == 0);
+        sig[5] ^= 1;
+        LOOM_CHECK(crypto_ed25519_check(sig.data(), pk.data(), msg.data(), msg.size()) != 0);
+    }
+}
+
+using Status = loom::trust::Verification::Status;
+
+bool loads(const std::string& path) {
+    try {
+        loom::GgufModel::load_metadata(path);
+        return true;
+    } catch (const loom::LoadError& e) {
+        std::fprintf(stderr, "  refused: %s\n", e.what());
+        return false;
+    }
+}
+
+}  // namespace
+
+int main() {
+    sha256_vectors();
+    ed25519_vectors();
+
+    const std::string dir = std::string(LOOM_TEST_FIXTURE_DIR) + "/signed/";
+    // Only the fixture's key, whatever this machine's user trusts.
+    set_env("XDG_CONFIG_HOME", dir + "no-such-config");
+    set_env("APPDATA", dir + "no-such-config");
+    set_env("LOOM_TRUSTED_KEYS", dir + "trusted_keys");
+
+    const auto keys = loom::trust::trusted_keys();
+    LOOM_CHECK(keys.size() == 1 && keys[0].name == "test-key-A");
+
+    // The verdicts, as Python's implementation reached them for the same files.
+    const struct {
+        const char* file;
+        Status status;
+    } verdicts[] = {
+        {"signed.gguf", Status::Verified},          {"unsigned.gguf", Status::Unsigned},
+        {"tampered.gguf", Status::Invalid},         {"other_signer.gguf", Status::UnknownSigner},
+        {"wrong_digest.gguf", Status::Invalid},     {"wrong_size.gguf", Status::Invalid},
+        {"bad_signature.gguf", Status::Invalid},    {"not_json.gguf", Status::Invalid},
+        {"two_signers.gguf", Status::Verified},
+    };
+    for (const auto& v : verdicts) {
+        const auto got = loom::trust::verify_file(dir + v.file);
+        if (got.status != v.status) {
+            std::fprintf(stderr, "%s: status %d, want %d (%s)\n", v.file, int(got.status), int(v.status), got.detail.c_str());
+        }
+        LOOM_CHECK(got.status == v.status);
+    }
+    const auto signed_v = loom::trust::verify_file(dir + "signed.gguf");
+    LOOM_CHECK(signed_v.signer == "test-key-A" && signed_v.key_id == keys[0].id && signed_v.sha256.size() == 64);
+
+    // warn: a file that is not the one signed is refused; unsigned and unknown signers load.
+    set_env("LOOM_VERIFY", "warn");
+    LOOM_CHECK(loads(dir + "signed.gguf"));
+    LOOM_CHECK(loads(dir + "unsigned.gguf"));
+    LOOM_CHECK(loads(dir + "other_signer.gguf"));
+    for (const char* f : {"tampered.gguf", "wrong_digest.gguf", "bad_signature.gguf", "not_json.gguf"}) {
+        LOOM_CHECK(!loads(dir + f));
+    }
+
+    // require: only a trusted signer's file, and the whole load path takes it.
+    set_env("LOOM_VERIFY", "require");
+    LOOM_CHECK(loads(dir + "signed.gguf"));
+    LOOM_CHECK(loads(dir + "two_signers.gguf"));
+    LOOM_CHECK(!loads(dir + "unsigned.gguf"));
+    LOOM_CHECK(!loads(dir + "other_signer.gguf"));
+    LOOM_CHECK(!loads(dir + "tampered.gguf"));
+    {
+        ggml_backend_ptr backend(loom_test::test_backend());
+        LOOM_CHECK(loom::GgufModel::load(dir + "signed.gguf", backend.get()) != nullptr);
+        LOOM_CHECK_THROWS(loom::GgufModel::load(dir + "unsigned.gguf", backend.get()), loom::LoadError);
+    }
+
+    // off: nothing is checked, not even a broken signature.
+    set_env("LOOM_VERIFY", "off");
+    LOOM_CHECK(loads(dir + "tampered.gguf"));
+
+    // A misspelt policy, or a keys file that is not there, is an error rather than a weaker check.
+    set_env("LOOM_VERIFY", "requier");
+    LOOM_CHECK(!loads(dir + "signed.gguf"));
+    set_env("LOOM_VERIFY", "require");
+    set_env("LOOM_TRUSTED_KEYS", dir + "missing_keys");
+    LOOM_CHECK_THROWS(loom::trust::trusted_keys(), loom::LoadError);
+    LOOM_CHECK(!loads(dir + "signed.gguf"));
+
+    // With no key trusted, a signed file is just a file by an unknown signer.
+    set_env("LOOM_TRUSTED_KEYS", "");
+    LOOM_CHECK(loom::trust::verify_file(dir + "signed.gguf").status == Status::UnknownSigner);
+
+    LOOM_TEST_REPORT_AND_RETURN();
+}

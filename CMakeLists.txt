@@ -56,6 +56,8 @@ add_library(loom_engine
     src/core/duration_aligner.cpp
     src/core/lua_bridge.cpp
     src/core/lua_sandbox.cpp
+    src/core/model_trust.cpp
+    src/core/sha256.cpp
     src/core/vocab.cpp
     src/core/number_speller.cpp
     src/core/unicode.cpp
@@ -101,6 +103,7 @@ target_include_directories(loom_engine PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 target_link_libraries(loom_engine PUBLIC ggml nlohmann_json::nlohmann_json loom::lua)
+target_link_libraries(loom_engine PRIVATE loom_monocypher)
 
 # MSVC. Three things GCC and Clang give for free:
 #   * EXPORTS. A DLL exports nothing unless told, and this library has no export macro -- on ELF and

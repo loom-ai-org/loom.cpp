@@ -109,6 +109,24 @@ loom_patch_ggml(${ggml_SOURCE_DIR})
 
 FetchContent_MakeAvailable(nlohmann_json)
 
+# Monocypher: the Ed25519 check of a model file's signature (ADR-148). Two C files, BSD-2-Clause or CC0, and no
+# build system to drive, so they are compiled here. Pinned by the archive's SHA-256. Only the check is used: the
+# engine never holds a secret key, and signing is scripts/loom_sign.py's.
+FetchContent_Declare(
+    monocypher
+    URL      https://github.com/LoupVaillant/Monocypher/archive/refs/tags/4.0.2.tar.gz
+    URL_HASH SHA256=bc1ca30b1b2654e4e7daf2492c0d204200e55137f23fda6b7142fd7d523bd6b4
+)
+FetchContent_GetProperties(monocypher)
+if(NOT monocypher_POPULATED)
+    FetchContent_Populate(monocypher)
+endif()
+add_library(loom_monocypher STATIC
+    ${monocypher_SOURCE_DIR}/src/monocypher.c
+    ${monocypher_SOURCE_DIR}/src/optional/monocypher-ed25519.c)
+target_include_directories(loom_monocypher PUBLIC ${monocypher_SOURCE_DIR}/src ${monocypher_SOURCE_DIR}/src/optional)
+set_target_properties(loom_monocypher PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # ggml's Vulkan backend needs two build-host tools, and a stable distribution's are likely too old for
 # it -- in two ways that name neither cause. This makes `-DGGML_VULKAN=ON` work on such a machine by
 # building what is missing, and does nothing at all on a machine that already has both (or on the

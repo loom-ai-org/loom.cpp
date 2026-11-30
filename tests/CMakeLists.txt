@@ -343,6 +343,19 @@ target_link_libraries(test_lua_sandbox PRIVATE loom::engine)
 add_test(NAME test_lua_sandbox COMMAND test_lua_sandbox)
 set_tests_properties(test_lua_sandbox PROPERTIES LABELS ci)
 
+# --- ADR-148: a model file is checked against its detached signature before it is parsed. The fixtures are
+#     signed by scripts/loom_sign.py (Python's `cryptography`), a second implementation of the check.
+add_test(
+    NAME gen_signed_gguf_fixture
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_signed_gguf.py ${LOOM_FIXTURE_DIR}/signed
+)
+set_tests_properties(gen_signed_gguf_fixture PROPERTIES LABELS ci FIXTURES_SETUP signed_gguf_fixture)
+add_executable(test_model_trust ci/test_model_trust.cpp)
+target_link_libraries(test_model_trust PRIVATE loom::engine loom_monocypher)
+target_compile_definitions(test_model_trust PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
+add_test(NAME test_model_trust COMMAND test_model_trust)
+set_tests_properties(test_model_trust PROPERTIES LABELS ci FIXTURES_REQUIRED signed_gguf_fixture)
+
 # --- P4.24: loom.sample_row, on the same toy fixture -- 6 classes wide, which is what makes "every
 #     class is eventually drawn" a statement a test can make.
 add_executable(test_sample_row ci/test_sample_row.cpp)

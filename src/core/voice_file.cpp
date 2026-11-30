@@ -1,4 +1,5 @@
 #include "loom/core/voice_file.h"
+#include "loom/core/model_trust.h"
 
 #include "loom/core/gguf_model.h"
 #include "loom/loom_errors.h"
@@ -35,6 +36,8 @@ VoiceFile load_voice(const GgufModel& model, const std::string& path) {
                           "'loom.voice.compat', so it takes no voice files -- its voices, if any, are "
                           "chosen some other way");
     }
+    // A voice file comes from a publisher too, and is checked like a model (ADR-148).
+    trust::check_file(path, "load_voice");
     ggml_context* raw_ctx = nullptr;
     gguf_init_params params{/*no_alloc=*/false, &raw_ctx};
     std::unique_ptr<gguf_context, GgufFree> g(gguf_init_from_file(path.c_str(), params));

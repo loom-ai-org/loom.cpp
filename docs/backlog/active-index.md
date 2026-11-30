@@ -438,6 +438,16 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Engine — correctness
 
+* [ ] **Signature check cost on small boards.** A verified load hashes the whole file: 15 MB/s on the Pi Zero
+  (7 s per 100 MB), 220 MB/s portable on x86. Options:
+  * a verified-file cache that persists between runs (keyed by device, inode, size and mtime);
+  * per-chunk hashing, which verifies as the weights stream;
+  * the ARMv8 SHA-256 instructions (Pi 5, Apple Silicon; the Pi 4 has none).
+  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **A voice file is not bound to its model.** A voice's `.sig` could name the model's digest, and
+  `load_voice` could check it. Today each file is checked on its own. *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **A model's script can loop forever or allocate without bound.** An instruction-count hook and a memory
+  cap on the driver and phonemizer states. *Context: [ADR-147](../adrs/adr-147-a-models-scripts-run-in-a-sandbox.md)*
 * [ ] **The hybrid path still lays a graph out by the graph before it.** `GraphBuilder::allocate_scheduled`
   hands `ggml_backend_sched_alloc_graph` the graph, and the scheduler's gallocr re-plans only when it does not
   fit, as the CPU path did until [Retro-105](../retros/retro-105-a-graph-laid-out-by-the-graph-before-it.md).
@@ -1179,6 +1189,22 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Packaging & release
 
+* [ ] **Sign the zoo (ADR-148).** The maintainer runs `scripts/loom_sign.py keygen` for the loom-ai-org key and
+  keeps the secret half. Its public line goes in `kBuiltInKeys` (`src/core/model_trust.cpp`). Then sign every
+  published GGUF and voice file and upload the `.sig` files beside them (an upload: the maintainer's go).
+  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **loom-py and ADR-148.**
+  * Vendor bump.
+  * `from_pretrained` downloads `<file>.sig` with the file, and so does the voice download.
+  * A per-load way to accept an unsigned file.
+  * Tests that load unsigned fixtures set `LOOM_VERIFY`.
+  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **loom-exporter and ADR-148.**
+  * An option to sign an export with the user's own key.
+  * The tests that load fresh exports set `LOOM_VERIFY` or sign them.
+  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **Model signing: interop with the OpenSSF model-signing format** (its `model_signing` tool), once it takes
+  Ed25519 keys or we take its ECDSA. The layers (DSSE, in-toto) are the same already. *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **Publish `loom-web` to npm** with 1.0.0 (`web/package.json`; the name and scope are the maintainer's call).
   *Context: [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
 * [ ] **1.0.0 release notes: the layout guesses.**

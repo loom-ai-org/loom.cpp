@@ -28,7 +28,7 @@ jobs:
       # unpinned resolve makes CI's inputs a moving target and lets a green suite go red with no repo
       # change. Bump deliberately, and re-run the suite when you do.
       - name: Install Python dependencies
-        run: pip install "gguf==0.17.1" "numpy==2.4.6"
+        run: pip install "gguf==0.17.1" "numpy==2.4.6" "cryptography==47.0.0"
 
       - name: Install ccache
         run: sudo apt-get update && sudo apt-get install -y ccache
@@ -121,7 +121,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install Python dependencies
-        run: pip install "gguf==0.17.1" "numpy==2.4.6"
+        run: pip install "gguf==0.17.1" "numpy==2.4.6" "cryptography==47.0.0"
 
       - name: Configure
         run: cmake -B build -DLOOM_LUA=puc
@@ -148,7 +148,7 @@ jobs:
           node-version: "24"
 
       - name: Install Python dependencies
-        run: pip install "gguf==0.17.1" "numpy==2.4.6"
+        run: pip install "gguf==0.17.1" "numpy==2.4.6" "cryptography==47.0.0"
 
       - name: Install emscripten 7.0.0
         run: |
