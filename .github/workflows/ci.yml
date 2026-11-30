@@ -175,3 +175,9 @@ jobs:
           python tests/fixtures/make_rule_based_phonemizer_gguf.py "$d/t.gguf" "$d/k.gguf" "$d/n.gguf" "$d/b.gguf" "$d/voice.gguf"
           node web/test/phonemizer.mjs "$d/voice.gguf" cpu
           node --experimental-wasm-jspi web/test/phonemizer.mjs "$d/voice.gguf" webgpu
+
+      - name: Signature test (ADR-148)
+        run: |
+          python tests/fixtures/make_signed_gguf.py "$RUNNER_TEMP/signed"
+          node web/test/trust.mjs "$RUNNER_TEMP/signed" cpu
+          node --experimental-wasm-jspi web/test/trust.mjs "$RUNNER_TEMP/signed" webgpu

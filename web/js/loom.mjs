@@ -27,9 +27,11 @@ export async function webgpuAvailable() {
  * Load the engine. `flavour` is "webgpu", "cpu" or "auto" (the default): WebGPU when
  * `webgpuAvailable()`, else the CPU build, which runs anywhere WebAssembly does. `base` is where the
  * `loom-<flavour>.mjs/.wasm` pair lives (this file's directory by default). `env` sets the engine's
- * environment variables (`{LOOM_PROFILE: "1"}`).
+ * environment variables (`{LOOM_PROFILE: "1"}`, `{LOOM_VERIFY: "require"}`). `trustedKeys` adds keys the
+ * engine trusts for model signatures (ADR-148): the text of a trusted_keys file, or its lines as an array
+ * (`"ed25519 <base64 key> name"`).
  */
-export async function init({ flavour = "auto", base = HERE, env = {} } = {}) {
+export async function init({ flavour = "auto", base = HERE, env = {}, trustedKeys } = {}) {
   if (flavour === "auto") flavour = (await webgpuAvailable()) ? "webgpu" : "cpu";
   if (flavour !== "cpu" && flavour !== "webgpu") throw new Error(`flavour is "auto", "cpu" or "webgpu", not ${flavour}`);
   const url = new URL(`loom-${flavour}.mjs`, base);
@@ -38,13 +40,48 @@ export async function init({ flavour = "auto", base = HERE, env = {} } = {}) {
     locateFile: (path) => new URL(path, base).href,
     print: (s) => console.log(s),
     printErr: (s) => console.warn(s),
-    // The engine's environment (LOOM_PROFILE, LOOM_DEVICE, ...), which a page has no other way to set.
-    preRun: [(m) => Object.keys(env).length && Object.assign(m.ENV, env)],
+    // The engine's environment (LOOM_PROFILE, LOOM_DEVICE, ...), which a page has no other way to set. The
+    // engine reads it at startup, so it is set here, as is the trusted keys file it names.
+    preRun: [(m) => {
+      const vars = { ...env };
+      if (trustedKeys != null) {
+        const text = Array.isArray(trustedKeys) ? trustedKeys.join("\n") + "\n" : String(trustedKeys);
+        m.FS.mkdirTree("/loom-config");
+        m.FS.writeFile("/loom-config/trusted_keys", text);
+        vars.LOOM_TRUSTED_KEYS = vars.LOOM_TRUSTED_KEYS ? `${vars.LOOM_TRUSTED_KEYS}:/loom-config/trusted_keys` : "/loom-config/trusted_keys";
+      }
+      Object.assign(m.ENV, vars);
+    }],
   });
   return new Loom(module, flavour);
 }
 
 let fileCounter = 0;
+
+// The detached signature beside a model given by URL or path (`model.gguf.sig`, ADR-148), or null when there is
+// none: an unsigned file is the engine's policy to judge, not a fetch error.
+async function signatureOf(source, signature) {
+  if (signature === false) return null;
+  if (signature != null) return bytesOf(signature);
+  if (!(typeof source === "string" || source instanceof URL)) return null;
+  const s = String(source);
+  if (IS_NODE && !/^(https?|data|blob):/.test(s)) {
+    const { readFile } = await import("node:fs/promises");
+    try {
+      return new Uint8Array(await readFile(s.startsWith("file:") ? new URL(`${s}.sig`) : `${s}.sig`));
+    } catch (e) {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    }
+  }
+  if (!/^https?:/.test(s)) return null;
+  const url = new URL(s);
+  url.pathname += ".sig";
+  const response = await fetch(url);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`fetching ${url}: HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
 
 async function bytesOf(source) {
   if (source instanceof Uint8Array) return source;
@@ -87,25 +124,38 @@ export class Loom {
     return result;
   }
 
-  _write(bytes, suffix) {
+  _write(bytes, suffix, signature = null) {
     const path = `/loom/${++fileCounter}${suffix}`;
     this.module.FS.writeFile(path, bytes);
+    if (signature != null) this.module.FS.writeFile(`${path}.sig`, signature);
     return path;
+  }
+
+  _unlink(path) {
+    this.module.FS.unlink(path);
+    try {
+      this.module.FS.unlink(`${path}.sig`);
+    } catch {}
   }
 
   /**
    * Load a loom GGUF from a URL (or a path in Node, or the bytes). `device` is the engine's spec: ""
    * picks the best device (the WebGPU adapter on the WebGPU build), "cpu" pins the CPU.
+   *
+   * The engine checks the file against its signature before reading it (ADR-148). For a URL or a path,
+   * `<source>.sig` is fetched beside it when it exists; `signature` gives it instead (bytes, a URL or a
+   * path), as it must for a model given as bytes, and `signature: false` sends none. What an unsigned or
+   * badly signed file does is the engine's policy, `env.LOOM_VERIFY` in `init`.
    */
-  async loadModel(source, { device = "" } = {}) {
-    const bytes = await bytesOf(source);
-    const path = this._write(bytes, ".gguf");
+  async loadModel(source, { device = "", signature } = {}) {
+    const [bytes, sig] = await Promise.all([bytesOf(source), signatureOf(source, signature)]);
+    const path = this._write(bytes, ".gguf", sig);
     try {
       const handle = await this._run(() => this.module.loadModel(path, device));
       return new Model(this, handle, typeof source === "string" ? source : "");
     } finally {
       // The weights are in the backend's buffers now; the file's copy in the heap is not needed.
-      this.module.FS.unlink(path);
+      this._unlink(path);
     }
   }
 }
@@ -224,13 +274,17 @@ export class Model {
     return this._h.applyChatTemplate(list.map((m) => ({ role: m.role, content: m.content })), addGenerationPrompt);
   }
 
-  /** A voice file (ADR-045) for this model, from a URL, a path or its bytes: pass it as `voice`. */
-  async loadVoice(source) {
-    const path = this._loom._write(await bytesOf(source), ".gguf");
+  /**
+   * A voice file (ADR-045) for this model, from a URL, a path or its bytes: pass it as `voice`. It is checked
+   * against its signature like a model (`signature` as in `loadModel`).
+   */
+  async loadVoice(source, { signature } = {}) {
+    const [bytes, sig] = await Promise.all([bytesOf(source), signatureOf(source, signature)]);
+    const path = this._loom._write(bytes, ".gguf", sig);
     try {
       return this._h.loadVoice(path);
     } finally {
-      this._loom.module.FS.unlink(path);
+      this._loom._unlink(path);
     }
   }
 
