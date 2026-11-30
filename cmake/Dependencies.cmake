@@ -238,6 +238,8 @@ endif()
 # Plain `make` (not the GNU-make-only `$(MAKE)` recursive-invocation token) so this works regardless of
 # the outer CMake generator (Ninja, etc.), at the cost of not sharing the outer build's job server --
 # irrelevant here since LuaJIT itself builds in well under a minute.
+# XCFLAGS=-DLUAJIT_DISABLE_FFI: no FFI, so a model's driver script cannot declare and call a C function
+# (ADR-147). XCFLAGS reaches the host buildvm and the target alike, so both agree on the library list.
 # XCFLAGS=-fPIC: loom_engine is built as a shared library (libloom_engine.so), so every statically-linked
 # .o inside it (including LuaJIT's own) must be position-independent -- without this, linking fails with
 # "relocation R_X86_64_TPOFF32 ... can not be used when making a shared object".
@@ -314,7 +316,7 @@ endif()
 
 add_custom_command(
     OUTPUT ${LUAJIT_LIBRARY}
-    COMMAND ${LUAJIT_MAKE_LAUNCHER} make -C ${LUAJIT_SRC_DIR} BUILDMODE=static XCFLAGS=-fPIC -j${LUAJIT_NPROC}
+    COMMAND ${LUAJIT_MAKE_LAUNCHER} make -C ${LUAJIT_SRC_DIR} BUILDMODE=static "XCFLAGS=-fPIC -DLUAJIT_DISABLE_FFI" -j${LUAJIT_NPROC}
     WORKING_DIRECTORY ${LUAJIT_SRC_DIR}
     COMMENT "Building LuaJIT (static, via its own Makefile)"
     VERBATIM

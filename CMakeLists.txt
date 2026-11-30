@@ -55,6 +55,7 @@ add_library(loom_engine
     src/core/bilstm_stepper.cpp
     src/core/duration_aligner.cpp
     src/core/lua_bridge.cpp
+    src/core/lua_sandbox.cpp
     src/core/vocab.cpp
     src/core/number_speller.cpp
     src/core/unicode.cpp

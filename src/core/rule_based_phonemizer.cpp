@@ -2,6 +2,7 @@
 
 #include "loom/core/unicode.h"
 #include "loom/loom_errors.h"
+#include "lua_sandbox.h"
 
 #include <cmath>
 
@@ -11,34 +12,9 @@ extern "C" {
 #include <lualib.h>
 }
 
-#ifdef LOOM_LUA_PUC
-extern "C" int luaopen_bit(lua_State* L);
-#endif
-
 namespace loom {
 
 namespace {
-
-// The libraries a pure function needs. No `io`, `os`, `package` or `debug`, and the base library's two
-// file loaders are removed below.
-void open_pure_libs(lua_State* L) {
-    const struct {
-        const char* name;
-        lua_CFunction open;
-    } libs[] = {
-        {"", luaopen_base},          {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string},
-        {LUA_MATHLIBNAME, luaopen_math}, {"bit", luaopen_bit},
-    };
-    for (const auto& lib : libs) {
-        lua_pushcfunction(L, lib.open);
-        lua_pushstring(L, lib.name);
-        lua_call(L, 1, 0);
-    }
-    for (const char* name : {"dofile", "loadfile"}) {
-        lua_pushnil(L);
-        lua_setglobal(L, name);
-    }
-}
 
 void push_codepoints(lua_State* L, const std::string& utf8) {
     const std::vector<char32_t> cps = utf8_decode(utf8);
@@ -94,13 +70,13 @@ std::unique_ptr<RuleBasedPhonemizer> RuleBasedPhonemizer::load(const GgufModel& 
     self->L_ = luaL_newstate();
     if (self->L_ == nullptr) throw LoadError("RuleBasedPhonemizer: luaL_newstate() failed (out of memory)");
     lua_State* L = self->L_;
-    open_pure_libs(L);
+    lua_sandbox::open_sandboxed_libs(L);
     lua_pushlightuserdata(L, self.get());
     lua_pushcclosure(L, &RuleBasedPhonemizer::l_phonemizer_data, 1);
     lua_setglobal(L, "phonemizer_data");
 
     const std::string script = model.kv_str("loom.phonemizer.script");
-    if (luaL_loadbuffer(L, script.data(), script.size(), "=loom.phonemizer.script") != 0 ||
+    if (lua_sandbox::load_sandboxed_chunk(L, script, "=loom.phonemizer.script") != 0 ||
         lua_pcall(L, 0, 0, 0) != 0) {
         throw LoadError("RuleBasedPhonemizer: the script failed to load: " + pop_error(L));
     }

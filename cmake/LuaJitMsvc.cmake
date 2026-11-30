@@ -29,7 +29,9 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD6
         "${CMAKE_SIZEOF_VOID_P}-byte pointers). See cmake/LuaJitMsvc.cmake.")
 endif()
 
-set(LUAJIT_MSVC_DEFS _CRT_SECURE_NO_DEPRECATE)
+# LUAJIT_DISABLE_FFI: a model's driver must not reach C (ADR-147). buildvm and the library agree on it, as
+# the Makefile build's XCFLAGS makes them.
+set(LUAJIT_MSVC_DEFS _CRT_SECURE_NO_DEPRECATE LUAJIT_DISABLE_FFI)
 
 # The two host tools get a directory of their own: a consumer that collects every DLL from
 # CMAKE_RUNTIME_OUTPUT_DIRECTORY (loom-py does, to ship them in the wheel) would otherwise find two

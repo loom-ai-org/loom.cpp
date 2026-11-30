@@ -117,7 +117,7 @@ const char* kScript = R"LUA(
         end)
         if ok then return {0} end
         if string.find(err, "guidance.scale is required") then return {1} end
-        io.stderr:write("unexpected: " .. tostring(err) .. "\n")
+        print("unexpected: " .. tostring(err))
         return {0}
     end
 
@@ -129,7 +129,7 @@ const char* kScript = R"LUA(
         end)
         if ok then return {0} end
         if string.find(err, "unknown method 'rk9'") then return {1} end
-        io.stderr:write("unexpected: " .. tostring(err) .. "\n")
+        print("unexpected: " .. tostring(err))
         return {0}
     end
 
@@ -144,7 +144,7 @@ const char* kScript = R"LUA(
         end)
         if ok then return {0} end
         if string.find(err, "a caller-supplied initial state must be the size", 1, true) then return {1} end
-        io.stderr:write("unexpected: " .. tostring(err) .. "\n")
+        print("unexpected: " .. tostring(err))
         return {0}
     end
 )LUA";

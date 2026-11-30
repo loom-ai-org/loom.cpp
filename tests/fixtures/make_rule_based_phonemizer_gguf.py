@@ -4,7 +4,8 @@
   rule_phonemizer_test.gguf      two languages, `x` with data and `y` without. The script maps through its
                                  language's data (a JSON-free "from=to;" table, so the test needs no JSON
                                  reader), reports what it cannot map in `dropped`, and has `set_lexicon`.
-                                 It also records whether `io`, `os`, `dofile` and `loadfile` are reachable.
+                                 It also records whether `io`, `os`, `debug`, `package`, the base
+                                 library's loaders or LuaJIT's `ffi` are reachable (ADR-147).
   rule_phonemizer_bad_kind.gguf  `loom.phonemizer.kind = "python"`, which load must refuse.
   rule_phonemizer_no_entry.gguf  a script with no `phonemize`, which load must refuse.
   rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" and "g" to "i" holds a value that is not a codepoint.
@@ -22,7 +23,8 @@ from gguf import GGUFWriter
 
 SCRIPT = r'''
 local tables, lexicons = {}, {}
-local reachable = (io ~= nil) or (os ~= nil) or (dofile ~= nil) or (loadfile ~= nil)
+local reachable = (io ~= nil) or (os ~= nil) or (dofile ~= nil) or (loadfile ~= nil) or (load ~= nil)
+  or (loadstring ~= nil) or (debug ~= nil) or (package ~= nil) or (pcall(require, "ffi"))
 
 local function table_of(lang)
   local t = tables[lang]
