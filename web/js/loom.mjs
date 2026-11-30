@@ -192,7 +192,32 @@ export class Model {
   get eosTokenIds() { return [...this._h.eosTokenIds()]; }
   get hasTokenizer() { return this._h.tokenizerKind() !== ""; }
 
+  /** Whether the file carries its own rule-based phonemizer (ADR-145), so `text2speech` takes text as it is. */
+  get hasPhonemizer() { return this._h.hasPhonemizer(); }
+
   tokenize(text, lang = "") { return this._h.encode(text, lang); }
+
+  /**
+   * The file's phonemizer: `{ipa, dropped}` for `text`, where `dropped` is what it could not read (digits,
+   * symbols), in text order. `language` is one of `contract.languages`, the first when omitted.
+   */
+  phonemize(text, language) { return this._h.phonemize(text, this._phonemizerLanguage(language)); }
+
+  /** Word -> IPA entries over the file's phonemizer for `language`: `{word: ipa}` or `[[word, ipa], ...]`. */
+  setLexicon(entries, { language } = {}) {
+    const pairs = Array.isArray(entries) ? entries : Object.entries(entries);
+    this._h.setLexicon(this._phonemizerLanguage(language), pairs.map(([word, ipa]) => [String(word), String(ipa)]));
+  }
+
+  _phonemizerLanguage(language) {
+    const declared = this.contract.languages || [];
+    if (language == null) return declared[0] ?? "";
+    if (!declared.includes(language)) {
+      throw new Error(`language ${language} is not one this voice's phonemizer reads; it reads ` +
+        `${declared.join(", ")} (model.contract.languages)`);
+    }
+    return language;
+  }
   detokenize(ids) { return new TextDecoder().decode(this._h.decodeBytes(Int32Array.from(ids))); }
   applyChatTemplate(messages, addGenerationPrompt = true) {
     const list = typeof messages === "string" ? [{ role: "user", content: messages }] : messages;
@@ -321,8 +346,11 @@ class Text2Speech {
    * Speak `text`: `{samples: Float32Array, sampleRate}`.
    *
    * `text` needs a front end the file declares: a vocabulary (`contract.text_frontend == "vocab"`), or a
-   * phoneme table plus `phonemize(text, language)`, an async function from your own G2P (loom-py's
-   * phonemisers are Python). `phonemes` (an IPA string) and `tokens` (ids) skip that step. `voice` is one
+   * phoneme table plus a phonemizer. A file that carries its phonemizer (`model.hasPhonemizer`, ADR-145)
+   * runs it on `text`, in `language` (one of `contract.languages`), and warns about what it could not
+   * read. For one that does not, pass `phonemize(text, language)`, an async function from your own G2P
+   * (loom-py's phonemisers are Python); it also overrides the file's. `phonemes` (an IPA string) and
+   * `tokens` (ids) skip that step. `voice` is one
    * of `model.voices`, or a voice from `model.loadVoice(...)`. `inputs` go to the driver as they are.
    */
   async infer(text, options = {}) {
@@ -394,14 +422,34 @@ class Text2Speech {
     if (phonemes != null) return typeof phonemes === "string" ? [...this.m.tokenize(phonemes)] : [...phonemes];
     const frontend = this.m.contract.text_frontend;
     if (frontend === "phonemes") {
-      if (!phonemize) {
-        throw new Error(`this model reads ${this.m.contract.phoneme_alphabet || "ipa"} phonemes: pass phonemize: ` +
-          `async (text, language) => ipa from your own G2P, or phonemes: "..."`);
+      if (phonemize) {
+        const lang = language || (this.m.contract.languages || ["en"])[0];
+        return [...this.m.tokenize(await phonemize(text, lang))];
       }
-      const lang = language || (this.m.contract.languages || ["en"])[0];
-      return [...this.m.tokenize(await phonemize(text, lang))];
+      if (this.m.hasPhonemizer) return [...this.m.tokenize(this._filePhonemes(text, language))];
+      throw new Error(`this model reads ${this.m.contract.phoneme_alphabet || "ipa"} phonemes and carries no ` +
+        `phonemizer: pass phonemize: async (text, language) => ipa from your own G2P, or phonemes: "..."`);
     }
     if (frontend !== "vocab") throw new Error("this model declares no text front end: pass tokens or phonemes");
     return [...this.m.tokenize(text, language || "")];
+  }
+
+  // The voice's own phonemizer (ADR-145), the rules it was trained with: loom-py's `_file_phonemes`. What
+  // the script could not read is left out of the audio, so it is reported, as loom-py warns.
+  _filePhonemes(text, language) {
+    // loom-py folds a declared style's IPA in Python (`phonemizers.fold`), which this layer does not have:
+    // refused, because the unfolded string would sound wrong with nothing saying why.
+    const style = this.m._hparam("tts.phoneme_style");
+    if (style) {
+      throw new Error(`this voice declares phoneme style ${style}, which only loom-py folds to: pass phonemes: ` +
+        `"..." in its conventions`);
+    }
+    const lang = this.m._phonemizerLanguage(language);
+    const { ipa, dropped } = this.m.phonemize(text, lang);
+    if (dropped) {
+      console.warn(`loom: this voice's phonemizer could not read ${JSON.stringify(dropped)} in ${JSON.stringify(lang)} ` +
+        `and left it out, so the audio skips it. Spell numbers, dates and symbols out before synthesis.`);
+    }
+    return ipa;
   }
 }

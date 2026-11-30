@@ -167,3 +167,11 @@ jobs:
           node web/test/smoke.mjs "$RUNNER_TEMP/gru_sweep.gguf" cpu
           node --experimental-wasm-jspi web/test/smoke.mjs "$RUNNER_TEMP/gru_sweep.gguf" webgpu
           LOOM_GATE_SABOTAGE=1 node web/test/smoke.mjs "$RUNNER_TEMP/gru_sweep.gguf" cpu
+
+      - name: Phonemizer test (ADR-145)
+        run: |
+          d="$RUNNER_TEMP/phonemizer"
+          mkdir -p "$d"
+          python tests/fixtures/make_rule_based_phonemizer_gguf.py "$d/t.gguf" "$d/k.gguf" "$d/n.gguf" "$d/b.gguf" "$d/voice.gguf"
+          node web/test/phonemizer.mjs "$d/voice.gguf" cpu
+          node --experimental-wasm-jspi web/test/phonemizer.mjs "$d/voice.gguf" webgpu

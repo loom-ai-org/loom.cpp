@@ -8,6 +8,8 @@
   rule_phonemizer_bad_kind.gguf  `loom.phonemizer.kind = "python"`, which load must refuse.
   rule_phonemizer_no_entry.gguf  a script with no `phonemize`, which load must refuse.
   rule_phonemizer_bad_out.gguf   a script whose result for "a" to "e" and "g" to "i" holds a value that is not a codepoint.
+  [voice.gguf]                   optional: the first file as a text-to-speech voice whose driver's `infer` returns
+                                 the token ids it was given as its "samples", for web/test/phonemizer.mjs.
 
 The first file is also a "phonemes" voice vocabulary, so `loom::Tokenizer` loads its phonemizer.
 
@@ -56,6 +58,16 @@ end
 DATA_X = "97=593;98=946;"
 
 
+# The voice's driver: its "audio" is the ids, so a host's text door can be checked end to end with no graph.
+ECHO_DRIVER = r'''
+function infer(inputs)
+  local out = {}
+  for i = 1, #inputs.tokens do out[i] = inputs.tokens[i] end
+  return out
+end
+'''
+
+
 BAD_OUT = r'''
 local results = {[97] = {-1}, [98] = {97.5}, [99] = {1114112}, [100] = {"97"}, [101] = {55296},
                  [103] = {0/0}, [104] = {math.huge}, [105] = {1e300}}
@@ -63,8 +75,17 @@ function phonemize(cps, lang) return results[cps[1]] or {97} end
 '''
 
 
-def write(path, kind, script, data=True):
+def write(path, kind, script, data=True, voice=False):
     w = GGUFWriter(path, "phonemizer_test")
+    if voice:
+        w.add_string("loom.task", "text-to-speech")
+        w.add_string("loom.input.kind", "text")
+        w.add_string("loom.output.kind", "audio")
+        w.add_uint32("loom.sample_rate", 16000)
+        w.add_string("loom.text.frontend", "phonemes")
+        w.add_string("model.driver_script", ECHO_DRIVER)
+        # A model load needs a topology; the driver runs none.
+        w.add_string("model.graph_topology", '{"version": 1, "nodes": []}')
     w.add_string("loom.phonemizer.kind", kind)
     w.add_string("loom.phonemizer.script", script)
     w.add_string("loom.phonemizer.ruleset", "toy 1; x=sha256:00")
@@ -85,6 +106,8 @@ def write(path, kind, script, data=True):
 
 
 test, bad_kind, no_entry, bad_out = sys.argv[1:5]
+if len(sys.argv) > 5:
+    write(sys.argv[5], "lua", SCRIPT, voice=True)
 write(test, "lua", SCRIPT)
 write(bad_kind, "python", SCRIPT)
 write(no_entry, "lua", "function other() end")
