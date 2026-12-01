@@ -1189,10 +1189,10 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   published GGUF and voice file and upload the `.sig` files beside them (an upload: the maintainer's go).
   *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **loom-py and ADR-148.**
-  * Vendor bump.
-  * `from_pretrained` downloads `<file>.sig` with the file, and so does the voice download.
-  * A per-load way to accept an unsigned file.
-  * Tests that load unsigned fixtures set `LOOM_VERIFY`.
+  * In [loom-py#103](https://github.com/loom-ai-org/loom-py/pull/103), a draft until this PR merges: the vendor bump; `from_pretrained`
+    and the voice download fetch `<file>.sig` at the file's commit; tests set `LOOM_VERIFY`.
+  * Left: a per-load way to accept an unsigned file (a `verify=` argument). Today it is `LOOM_VERIFY`,
+    which the engine reads at every load but which is process-wide.
   *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **loom-exporter and ADR-148.**
   * An option to sign an export with the user's own key.
