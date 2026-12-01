@@ -36,31 +36,44 @@ constexpr uint32_t kK[64] = {
 
 inline uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
+// Eight rounds per step, with the working variables renamed from round to round instead of moved, and the
+// message schedule kept in a rolling 16-word window filled just before the rounds use it. Ch is written as
+// ((f ^ g) & e) ^ g and Maj as ((a | b) & c) | (a & b), one operation fewer each than FIPS 180-4's form. On a
+// Pi 4 (no SHA-256 instructions) this is twice the textbook loop: 120 against 59 MB/s at -O3, 107 against 58
+// at -O2. OpenSSL's hand-written scalar code does 144 there.
+#define LOOM_SHA256_ROUND(a, b, c, d, e, f, g, h, k, wv)                                                    \
+    do {                                                                                                  \
+        const uint32_t t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (((f ^ g) & e) ^ g) + (k) + (wv); \
+        d += t1;                                                                                          \
+        h = t1 + (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (((a | b) & c) | (a & b));                    \
+    } while (0)
+
 void compress_portable(uint32_t state[8], const uint8_t* data, size_t n_blocks) {
     for (; n_blocks > 0; --n_blocks, data += 64) {
-        uint32_t w[64];
+        uint32_t w[16];
         for (int i = 0; i < 16; ++i) {
-            w[i] = (uint32_t(data[4 * i]) << 24) | (uint32_t(data[4 * i + 1]) << 16) |
-                   (uint32_t(data[4 * i + 2]) << 8) | uint32_t(data[4 * i + 3]);
-        }
-        for (int i = 16; i < 64; ++i) {
-            const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+            const uint8_t* p = data + 4 * i;
+            w[i] = (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
         }
         uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
         uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
-        for (int i = 0; i < 64; ++i) {
-            const uint32_t t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + kK[i] + w[i];
-            const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-            h = g;
-            g = f;
-            f = e;
-            e = d + t1;
-            d = c;
-            c = b;
-            b = a;
-            a = t1 + t2;
+        for (int i = 0; i < 64; i += 8) {
+            if (i >= 16) {
+                for (int t = i; t < i + 8; ++t) {
+                    const uint32_t w15 = w[(t - 15) & 15], w2 = w[(t - 2) & 15];
+                    w[t & 15] += (rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >> 3)) + w[(t - 7) & 15] +
+                                 (rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >> 10));
+                }
+            }
+            const uint32_t* ws = w + (i & 15);
+            LOOM_SHA256_ROUND(a, b, c, d, e, f, g, h, kK[i + 0], ws[0]);
+            LOOM_SHA256_ROUND(h, a, b, c, d, e, f, g, kK[i + 1], ws[1]);
+            LOOM_SHA256_ROUND(g, h, a, b, c, d, e, f, kK[i + 2], ws[2]);
+            LOOM_SHA256_ROUND(f, g, h, a, b, c, d, e, kK[i + 3], ws[3]);
+            LOOM_SHA256_ROUND(e, f, g, h, a, b, c, d, kK[i + 4], ws[4]);
+            LOOM_SHA256_ROUND(d, e, f, g, h, a, b, c, kK[i + 5], ws[5]);
+            LOOM_SHA256_ROUND(c, d, e, f, g, h, a, b, kK[i + 6], ws[6]);
+            LOOM_SHA256_ROUND(b, c, d, e, f, g, h, a, kK[i + 7], ws[7]);
         }
         state[0] += a;
         state[1] += b;
@@ -72,6 +85,8 @@ void compress_portable(uint32_t state[8], const uint8_t* data, size_t n_blocks) 
         state[7] += h;
     }
 }
+
+#undef LOOM_SHA256_ROUND
 
 #ifdef LOOM_SHA256_X86
 

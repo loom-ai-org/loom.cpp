@@ -112,7 +112,8 @@ needs the file parsed first would expose that parser to every unverified file.
 | `test_model_trust`, 9 fixture files signed in Python, verdicts and the three policies | 43/43 |
 | Sabotage: Ed25519 check always true / digest not compared / `load_metadata` not checked / one SHA-NI constant changed | 41/43, 37/43, red, red |
 | Throughput, 2.39 GB file in page cache, Ryzen 3 3250U | 714-866 MB/s with SHA-NI (2.8-3.4 s), 220 MB/s portable; equal to `sha256sum` |
-| Throughput, Pi Zero W, 32 MB in RAM, portable | 15 MB/s: about 0.9 s for Citrinet-256's 13 MB, 7 s for 100 MB |
+| Throughput, Pi 4, 400 MB file in page cache, portable (no SHA-256 instructions) | 112 MB/s at -O3 (wheels), 100 at -O2: 0.9 s per 100 MB, about 21 s for a 2.4 GB LLM. The textbook loop did 56; OpenSSL's hand-written scalar code does 144 |
+| Throughput, Pi Zero W, 32 MB in RAM, portable | 15 MB/s: about 0.9 s for Citrinet-256's 13 MB, 7 s for 100 MB. OpenSSL's ARMv6 assembly does 19 |
 | `loom_cli`, Qwen3 2.39 GB signed (`--n-predict 1`, dev box) | `off` 1.99-2.01 s; `require` first run 5.07 s, then 1.96 and 1.93 s from the cache |
 | Cache, in `test_model_trust` | a settled file is hashed once; one byte rewritten with size and mtime restored is hashed again and refused; a key no longer trusted is not taken from the cache; junk lines are skipped; `LOOM_VERIFY_CACHE=off` hashes every time. 61/61 |
 | Cache sabotage: ctime not compared / no 2 s rule / an untrusted key taken | 59/61, 4 checks fail, 60/61 |
@@ -123,9 +124,9 @@ needs the file parsed first would expose that parser to every unverified file.
   does a file from a publisher the user has not chosen to trust.
 * **Positive:** the published zoo is signed without re-exporting it. Each file gains a `.sig` beside it.
 * **Negative:** the first verified load of a file on a machine hashes all of it: 3 s for a 2.4 GB LLM on the
-  dev box, about 7 s per 100 MB on the Pi Zero. Later loads cost nothing (decision 6), except on Windows and in
-  the browser, which keep no cache. ARMv8's SHA-256 instructions (Pi 5, Apple Silicon) would make the first load
-  faster there; the Pi 4 has none.
+  dev box, 0.9 s per 100 MB on a Pi 4 and about 7 s on a Pi Zero. Later loads cost nothing (decision 6), except
+  on Windows and in the browser, which keep no cache. ARMv8's SHA-256 instructions (Pi 5, Apple Silicon) would
+  make the first load faster there; the Pi 4 has none.
 * **Negative:** an export must be signed again after any change, or its `.sig` deleted, or it is refused.
 * **Negative, until the zoo is signed:** under the `require` default, every published file is refused,
   because none has a `.sig` and no key is built in yet. That includes the web demo's Hub models, loom-py's
