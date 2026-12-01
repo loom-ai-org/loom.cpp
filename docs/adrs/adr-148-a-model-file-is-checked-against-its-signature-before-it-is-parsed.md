@@ -62,7 +62,8 @@ needs the file parsed first would expose that parser to every unverified file.
      by hash). The engine only verifies and never holds a secret key.
    * SHA-256 is `loom::Sha256`, with the x86 SHA extensions where the CPU has them.
 4. **Trusted keys.**
-   * Built in: the loom-ai-org key, once its holder generates it. The list is empty until then.
+   * Built in: the loom-ai-org key, key id `0a745d8850e611a4` (generated 2026-12-01). Its holder keeps the
+     secret half; `kBuiltInKeys` has the public one.
    * The files `LOOM_TRUSTED_KEYS` names. A file named there that is missing is an error.
    * The user's own `~/.config/loom/trusted_keys` (or `$XDG_CONFIG_HOME`, or `%APPDATA%` on Windows).
    * A compiled-in revocation list overrides all of them.
@@ -129,7 +130,7 @@ needs the file parsed first would expose that parser to every unverified file.
   make the first load faster there; the Pi 4 has none.
 * **Negative:** an export must be signed again after any change, or its `.sig` deleted, or it is refused.
 * **Negative, until the zoo is signed:** under the `require` default, every published file is refused,
-  because none has a `.sig` and no key is built in yet. That includes the web demo's Hub models, loom-py's
+  because none has a `.sig` yet (the key has been built in since 2026-12-01). That includes the web demo's Hub models, loom-py's
   `from_pretrained`, and `loom_cli` on a downloaded file. So a release built from this needs the hub item
   "Sign the zoo" done first.
 * **Negative:** a developer's own fresh export is refused until it is signed (`scripts/loom_sign.py`, with
