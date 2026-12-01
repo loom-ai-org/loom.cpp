@@ -49,6 +49,15 @@ cannot assume.
   model that takes voice files.
 * `model.call(fn, inputs)`: the raw driver call, as `model.infer` in loom-py.
 
+## Signed model files
+
+The engine checks a model file against its detached signature before reading it, as natively (ADR-148).
+`loadModel(url)` and `loadVoice(url)` fetch `<url>.sig` beside the file when it exists. For a model given as
+bytes, pass `signature` (bytes, a URL or a path). `init({trustedKeys})` gives the engine keys to trust: a
+trusted_keys file's text, or its `ed25519 <base64 key> name` lines. By default only files signed by a trusted key load;
+`init({env: {LOOM_VERIFY: "warn"}})` also loads an unsigned file, with a warning, and still refuses one that
+fails its signature.
+
 ## Building
 
 ```sh
@@ -77,6 +86,8 @@ on its CPU there; `--headful` on a desktop uses the real GPU.
 CI needs no model: `web/test/smoke.mjs` runs `tests/fixtures/make_gru_sweep_gguf.py`'s GRU and LSTM drivers
 against the float64 references in the file, in both builds, and `web/test/phonemizer.mjs` takes text through
 the toy phonemizer voice that `tests/fixtures/make_rule_based_phonemizer_gguf.py` writes as its fifth file.
+`web/test/trust.mjs` loads `tests/fixtures/make_signed_gguf.py`'s signed, unsigned and tampered files under each
+policy.
 
 The demo page is `web/demo/index.html`; serve the `web/` directory (`python -m http.server -d web`) and
 open `/demo/`.

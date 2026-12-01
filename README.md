@@ -88,8 +88,29 @@ $loom_cli --model pocket-tts-q8_0_pc.gguf --prompt "Hello from loom." --out hi.w
 $loom_cli --model gemma-3-270m-it.gguf --chat --prompt "Tell me a joke."          # chat
 ```
 
-CMake fetches every dependency (ggml, LuaJIT, nlohmann_json). Building for a GPU, for 32-bit ARM, and
-running the tests are covered in [`docs/BUILDING.md`](docs/BUILDING.md).
+CMake fetches every dependency (ggml, LuaJIT, nlohmann_json, Monocypher). Building for a GPU, for 32-bit ARM,
+and running the tests are covered in [`docs/BUILDING.md`](docs/BUILDING.md).
+
+### Signed model files
+
+A model file carries code (its driver script), so the engine checks who published it before reading it
+([ADR-148](docs/adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)).
+`model.gguf` is signed by a detached `model.gguf.sig` (Ed25519 over the file's SHA-256), checked against the
+keys you trust: those built in, the files `LOOM_TRUSTED_KEYS` names, and `~/.config/loom/trusted_keys`.
+
+* `LOOM_VERIFY=require` (the default): only files signed by a trusted key load.
+* `LOOM_VERIFY=warn`: a file that does not match its signature is refused. An unsigned file, or one signed by a
+  key you do not trust, loads with a warning. Use it for your own unsigned exports.
+* `LOOM_VERIFY=off`: no check.
+
+A machine hashes each file once: a verified file is recorded in `~/.cache/loom/verified` and not hashed again
+until it changes (`LOOM_VERIFY_CACHE=off` disables that). On a small board fed from a machine you control, you can
+also check there with `scripts/loom_sign.py verify KEYS model.gguf`, copy the file over, and run the board with
+`LOOM_VERIFY=off`.
+
+`scripts/loom_sign.py keygen NAME` makes a key pair, and `sign NAME.key model.gguf` signs your own export. The
+driver itself runs in a sandbox with no file, process or FFI access, whoever signed it
+([ADR-147](docs/adrs/adr-147-a-models-scripts-run-in-a-sandbox.md)).
 
 ## Performance
 

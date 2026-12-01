@@ -11,17 +11,13 @@
 #include "loom/core/output_store.h"
 #include "loom/core/stream_state.h"
 #include "loom/loom_errors.h"
+#include "lua_sandbox.h"
 
 extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
 #include <lualib.h>
 }
-
-#ifdef LOOM_LUA_PUC
-// LuaBitOp (cmake/LuaPuc.cmake): the `bit` library LuaJIT has built in, for the PUC Lua 5.1 build (ADR-139).
-extern "C" int luaopen_bit(lua_State* L);
-#endif
 
 #include <ggml-backend.h>
 
@@ -2666,11 +2662,8 @@ std::function<OutputStore&(const std::string&)> LoomLuaBridge::store_lookup(Loom
 
 LoomLuaBridge::LoomLuaBridge(Backends backends) : L_(luaL_newstate()), backends_(backends) {
     if (L_ == nullptr) throw Error("LoomLuaBridge: luaL_newstate() failed (out of memory)");
-    luaL_openlibs(L_);
-#ifdef LOOM_LUA_PUC
-    lua_pushcfunction(L_, luaopen_bit);
-    lua_call(L_, 0, 0);  // registers the global `bit`, as LuaJIT's own is
-#endif
+    // The driver comes from whoever published the file: no io, os, package, debug or ffi (ADR-147).
+    lua_sandbox::open_sandboxed_libs(L_);
 
     lua_newtable(L_); // the "loom" table
     const struct {
@@ -2831,7 +2824,7 @@ void LoomLuaBridge::release_compute_buffers() {
 }
 
 void LoomLuaBridge::load_script(const std::string& lua_source) {
-    if (luaL_loadstring(L_, lua_source.c_str()) != 0) {
+    if (lua_sandbox::load_sandboxed_chunk(L_, lua_source, "=model.driver_script") != 0) {
         std::string msg = lua_tostring(L_, -1);
         lua_pop(L_, 1);
         throw Error("LoomLuaBridge::load_script: " + msg);

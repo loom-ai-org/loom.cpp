@@ -28,7 +28,7 @@ jobs:
       # unpinned resolve makes CI's inputs a moving target and lets a green suite go red with no repo
       # change. Bump deliberately, and re-run the suite when you do.
       - name: Install Python dependencies
-        run: pip install "gguf==0.17.1" "numpy==2.4.6"
+        run: pip install "gguf==0.17.1" "numpy==2.4.6" "cryptography==47.0.0"
 
       - name: Install ccache
         run: sudo apt-get update && sudo apt-get install -y ccache
@@ -121,7 +121,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install Python dependencies
-        run: pip install "gguf==0.17.1" "numpy==2.4.6"
+        run: pip install "gguf==0.17.1" "numpy==2.4.6" "cryptography==47.0.0"
 
       - name: Configure
         run: cmake -B build -DLOOM_LUA=puc
@@ -148,7 +148,7 @@ jobs:
           node-version: "24"
 
       - name: Install Python dependencies
-        run: pip install "gguf==0.17.1" "numpy==2.4.6"
+        run: pip install "gguf==0.17.1" "numpy==2.4.6" "cryptography==47.0.0"
 
       - name: Install emscripten 7.0.0
         run: |
@@ -175,3 +175,9 @@ jobs:
           python tests/fixtures/make_rule_based_phonemizer_gguf.py "$d/t.gguf" "$d/k.gguf" "$d/n.gguf" "$d/b.gguf" "$d/voice.gguf"
           node web/test/phonemizer.mjs "$d/voice.gguf" cpu
           node --experimental-wasm-jspi web/test/phonemizer.mjs "$d/voice.gguf" webgpu
+
+      - name: Signature test (ADR-148)
+        run: |
+          python tests/fixtures/make_signed_gguf.py "$RUNNER_TEMP/signed"
+          node web/test/trust.mjs "$RUNNER_TEMP/signed" cpu
+          node --experimental-wasm-jspi web/test/trust.mjs "$RUNNER_TEMP/signed" webgpu

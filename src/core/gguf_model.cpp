@@ -1,4 +1,5 @@
 #include "loom/core/gguf_model.h"
+#include "loom/core/model_trust.h"
 #include "loom/core/graph_topology.h"
 #include "loom/loom_errors.h"
 
@@ -244,6 +245,8 @@ std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends bac
     // Parse the GGUF container with no_alloc=true: this populates meta_ctx_ with correctly-shaped
     // ggml_tensor structs but leaves their `data` pointers null -- we bind real storage ourselves below
     // via ggml_backend_alloc_ctx_tensors, so the exact same loader works when `backend` is a GPU backend.
+    // Who published it, before ggml's parser reads a byte (ADR-148).
+    trust::check_file(path, "GgufModel::load");
     ggml_context* raw_meta_ctx = nullptr;
     gguf_init_params gguf_params{/*no_alloc=*/true, /*ctx=*/&raw_meta_ctx};
     gguf_context* raw_gguf_ctx = gguf_init_from_file(path.c_str(), gguf_params);
@@ -489,6 +492,7 @@ std::unique_ptr<GgufModel> GgufModel::load_metadata(const std::string& path) {
     // `ggml_tensor` structs with null `data`, which is all the KV accessors and `ModelContract::read`
     // ever look at -- they read the gguf context, not the tensors. What is skipped is the backend
     // buffer and the streaming loop, which is the entire cost.
+    trust::check_file(path, "GgufModel::load_metadata");  // ADR-148; the load that follows reuses the result
     ggml_context* raw_meta_ctx = nullptr;
     gguf_init_params gguf_params{/*no_alloc=*/true, /*ctx=*/&raw_meta_ctx};
     gguf_context* raw_gguf_ctx = gguf_init_from_file(path.c_str(), gguf_params);

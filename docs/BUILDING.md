@@ -93,7 +93,11 @@ ctest --test-dir build -L ci      # hermetic: builds its own fixtures, seconds, 
 ctest --test-dir build -L gate    # real exported checkpoints; skips cleanly without them
 ```
 
-`tests/ci/` needs nothing but this repo, a toolchain and `gguf`+`numpy` — every fixture it reads is
+ctest runs every test with `LOOM_VERIFY=off`, since the fixtures and gate exports are unsigned (ADR-148).
+Outside ctest, a local tool or benchmark on your own export needs `LOOM_VERIFY=warn` (or the export signed with
+`scripts/loom_sign.py`).
+
+`tests/ci/` needs nothing but this repo, a toolchain and `gguf`+`numpy`+`cryptography` (ADR-148's signed fixtures) — every fixture it reads is
 generated from `tests/fixtures/*.py` by a ctest step that runs first. `tests/gate/` compares against
 real models: gigabytes that cannot live in git and hours that cannot run in CI, so each of those tests
 exits 77 (Skipped) when its fixture is absent, and a developer with none of them still gets a green
