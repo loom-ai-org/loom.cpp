@@ -262,8 +262,8 @@ What was open here has since closed, and is recorded rather than tracked:
 * **The `loom-py` submodule pointer — DONE.** Bumping it is a release-time act, as this item said, and
   it is now part of the cut: rc10 pins `vendor/loom.cpp` at `main`'s tip and the wheels are built from
   that pin.
-* **Windows** builds with MSVC since 2026-11-07 ([ADR-096](../adrs/adr-096-windows-builds-with-msvc-and-luajit-is-built-by-cmake.md)); its wheels are not
-  published until a `windows-latest` CI row builds them.
+* **Windows** builds with MSVC since 2026-11-07 ([ADR-096](../adrs/adr-096-windows-builds-with-msvc-and-luajit-is-built-by-cmake.md)); loom-py's
+  `wheels.yml` builds its wheels and publishes them to PyPI from the release after 1.0.0.
 
 
 ## 5. The Record
