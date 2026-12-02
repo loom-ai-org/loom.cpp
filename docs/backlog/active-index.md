@@ -1183,10 +1183,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Packaging & release
 
-* [ ] **Sign the zoo (ADR-148). Blocks the next release:** the engine's default is `LOOM_VERIFY=require`,
-  so an unsigned published file is refused. The loom-ai-org key exists and is built in (key id `0a745d8850e611a4`).
-  Left: sign every published GGUF and voice file and upload the `.sig` files beside them.
-  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **loom-py and ADR-148: a per-load way to accept an unsigned file** (a `verify=` argument). Today it is
   `LOOM_VERIFY`, which the engine reads at every load but which is process-wide. Fetching `<file>.sig` with a Hub
   download is done ([loom-py#103](https://github.com/loom-ai-org/loom-py/pull/103)).
