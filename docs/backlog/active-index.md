@@ -1,7 +1,7 @@
 ---
 type: index
 category: backlog
-last_updated: 2026-11-30
+last_updated: 2026-12-01
 ---
 
 # Active Ledger — Open Work Across All Three Repos
@@ -1183,16 +1183,9 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Packaging & release
 
-* [ ] **Sign the zoo (ADR-148). Blocks the next release:** the engine's default is `LOOM_VERIFY=require`,
-  so an unsigned published file is refused. The maintainer runs `scripts/loom_sign.py keygen` for the loom-ai-org key and
-  keeps the secret half. Its public line goes in `kBuiltInKeys` (`src/core/model_trust.cpp`). Then sign every
-  published GGUF and voice file and upload the `.sig` files beside them (an upload: the maintainer's go).
-  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
-* [ ] **loom-py and ADR-148.**
-  * In [loom-py#103](https://github.com/loom-ai-org/loom-py/pull/103), a draft until this PR merges: the vendor bump; `from_pretrained`
-    and the voice download fetch `<file>.sig` at the file's commit; tests set `LOOM_VERIFY`.
-  * Left: a per-load way to accept an unsigned file (a `verify=` argument). Today it is `LOOM_VERIFY`,
-    which the engine reads at every load but which is process-wide.
+* [ ] **loom-py and ADR-148: a per-load way to accept an unsigned file** (a `verify=` argument). Today it is
+  `LOOM_VERIFY`, which the engine reads at every load but which is process-wide. Fetching `<file>.sig` with a Hub
+  download is done ([loom-py#103](https://github.com/loom-ai-org/loom-py/pull/103)).
   *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **loom-exporter and ADR-148.**
   * An option to sign an export with the user's own key.

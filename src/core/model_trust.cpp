@@ -42,14 +42,15 @@ namespace {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
-// The keys every build trusts. Empty until the loom-ai-org signing key exists: its public half goes here,
-// and the private half stays with whoever publishes the zoo (ADR-148).
+// The keys every build trusts: the public half of the loom-ai-org key, which signs the published zoo. Its secret
+// half stays with whoever publishes the zoo, and the engine never holds one (ADR-148). Key id 0a745d8850e611a4,
+// which tests/ci/test_model_trust.cpp pins, so a damaged string here fails CI instead of trusting nothing.
 struct BuiltInKey {
     const char* name;
     const char* base64;
 };
 constexpr BuiltInKey kBuiltInKeys[] = {
-    {nullptr, nullptr},
+    {"loom-ai-org", "mcsz+bCuYyQ7AJ64YX4mZtrrgg4BrGvIxPziWkajs0s="},
 };
 
 // Key ids no build trusts, even when a keys file lists them: how a leaked key is withdrawn.
