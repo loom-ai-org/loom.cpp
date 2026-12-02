@@ -26,6 +26,7 @@ extern "C" {
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -108,15 +109,17 @@ void ed25519_vectors() {
 
 using Status = loom::trust::Verification::Status;
 
-bool loads(const std::string& path) {
+bool loads_with(const std::string& path, std::optional<loom::trust::Policy> verify) {
     try {
-        loom::GgufModel::load_metadata(path);
+        loom::GgufModel::load_metadata(path, verify);
         return true;
     } catch (const loom::LoadError& e) {
         std::fprintf(stderr, "  refused: %s\n", e.what());
         return false;
     }
 }
+
+bool loads(const std::string& path) { return loads_with(path, std::nullopt); }
 
 }  // namespace
 
@@ -192,6 +195,44 @@ int main() {
     // off: nothing is checked, not even a broken signature.
     set_env("LOOM_VERIFY", "off");
     LOOM_CHECK(loads(dir + "tampered.gguf"));
+
+    // A host's policy for one load (loom-py's verify=) takes LOOM_VERIFY's place for that load, and only that one.
+    {
+        using loom::trust::Policy;
+        set_env("LOOM_VERIFY", "require");
+        LOOM_CHECK(loads_with(dir + "tampered.gguf", Policy::Off));
+        LOOM_CHECK(loads_with(dir + "unsigned.gguf", Policy::Off));
+        LOOM_CHECK(loads_with(dir + "unsigned.gguf", Policy::Warn));
+        LOOM_CHECK(!loads_with(dir + "tampered.gguf", Policy::Warn));
+        LOOM_CHECK(!loads(dir + "unsigned.gguf"));  // the next load without one is LOOM_VERIFY's again
+        {
+            ggml_backend_ptr backend(loom_test::test_backend());
+            LOOM_CHECK(loom::GgufModel::load(dir + "unsigned.gguf", backend.get(), Policy::Off) != nullptr);
+            LOOM_CHECK_THROWS(loom::GgufModel::load(dir + "unsigned.gguf", backend.get()), loom::LoadError);
+        }
+
+        set_env("LOOM_VERIFY", "off");
+        LOOM_CHECK(loads_with(dir + "signed.gguf", Policy::Require));
+        LOOM_CHECK(!loads_with(dir + "other_signer.gguf", Policy::Require));
+        // The refusal names the switch that refused it, so its advice points at the right one.
+        std::string message;
+        try {
+            loom::GgufModel::load_metadata(dir + "unsigned.gguf", Policy::Require);
+        } catch (const loom::LoadError& e) {
+            message = e.what();
+        }
+        LOOM_CHECK(message.find("the loader's policy (require)") != std::string::npos);
+        LOOM_CHECK(message.find("LOOM_VERIFY=require") == std::string::npos);
+        LOOM_CHECK(loads(dir + "tampered.gguf"));  // still LOOM_VERIFY=off without one
+
+        // A host that chose does not depend on LOOM_VERIFY at all, even a misspelt one.
+        set_env("LOOM_VERIFY", "requier");
+        LOOM_CHECK(loads_with(dir + "signed.gguf", Policy::Require));
+        LOOM_CHECK(!loads_with(dir + "unsigned.gguf", Policy::Require));
+
+        LOOM_CHECK(loom::trust::parse_policy("warn", "verify") == Policy::Warn);
+        LOOM_CHECK_THROWS(loom::trust::parse_policy("Off", "verify"), loom::LoadError);
+    }
 
     // A misspelt policy, or a keys file that is not there, is an error rather than a weaker check.
     set_env("LOOM_VERIFY", "requier");

@@ -444,14 +444,29 @@ std::string key_id(const uint8_t key[32]) {
     return to_hex(d.data(), 8);
 }
 
+namespace {
+const char* policy_word(Policy p) {
+    return p == Policy::Off ? "off" : p == Policy::Warn ? "warn" : "require";
+}
+
+// Where the policy a refusal or a warning names came from, so its advice points at the right switch.
+std::string policy_source(Policy p, bool from_host) {
+    return from_host ? std::string("the loader's policy (") + policy_word(p) + ")"
+                     : std::string("LOOM_VERIFY=") + policy_word(p);
+}
+} // namespace
+
+Policy parse_policy(const std::string& value, const std::string& where) {
+    if (value == "off") return Policy::Off;
+    if (value == "warn") return Policy::Warn;
+    if (value == "require") return Policy::Require;
+    throw LoadError(where + "=" + value + ": it is off, warn or require (ADR-148)");
+}
+
 Policy policy() {
     const char* env = std::getenv("LOOM_VERIFY");
     if (env == nullptr || *env == '\0') return kDefaultPolicy;
-    const std::string v = env;
-    if (v == "off") return Policy::Off;
-    if (v == "warn") return Policy::Warn;
-    if (v == "require") return Policy::Require;
-    throw LoadError("LOOM_VERIFY=" + v + ": it is off, warn or require (ADR-148)");
+    return parse_policy(env, "LOOM_VERIFY");
 }
 
 std::vector<TrustedKey> trusted_keys() {
@@ -520,8 +535,9 @@ void forget_process_cache() {
     g_cache.clear();
 }
 
-void check_file(const std::string& path, const char* what) {
-    const Policy p = policy();
+void check_file(const std::string& path, const char* what, std::optional<Policy> verify) {
+    // Not value_or(policy()): that reads LOOM_VERIFY even when the host chose, and throws on a misspelt one.
+    const Policy p = verify ? *verify : policy();
     if (p == Policy::Off) return;
     const Verification v = verify_file(path);
     using S = Verification::Status;
@@ -537,15 +553,16 @@ void check_file(const std::string& path, const char* what) {
                 v.status == S::Unsigned ? "has no signature (" + path + ".sig)"
                                         : "is signed by key " + v.key_id + ", which is not a trusted key here";
             if (p == Policy::Require) {
-                throw LoadError(std::string(what) + ": '" + path + "' " + why +
-                                ", and LOOM_VERIFY=require loads only files signed by a trusted key (ADR-148). "
-                                "Trust its publisher's key (LOOM_TRUSTED_KEYS, or ~/.config/loom/trusted_keys), sign "
-                                "your own export with scripts/loom_sign.py, or set LOOM_VERIFY=warn for a file you trust.");
+                throw LoadError(std::string(what) + ": '" + path + "' " + why + ", and " + policy_source(p, verify.has_value()) +
+                                " loads only files signed by a trusted key (ADR-148). Trust its publisher's key "
+                                "(LOOM_TRUSTED_KEYS, or ~/.config/loom/trusted_keys), sign your own export with "
+                                "scripts/loom_sign.py, or load a file you trust with LOOM_VERIFY=warn or with its "
+                                "loader's own setting (loom-py: verify=False).");
             }
             std::lock_guard<std::mutex> lock(g_cache_mutex);
             if (g_warned.insert(path).second) {
-                std::fprintf(stderr, "loom: %s %s; loading it unverified (LOOM_VERIFY=warn, ADR-148)\n", path.c_str(),
-                             why.c_str());
+                std::fprintf(stderr, "loom: %s %s; loading it unverified (%s, ADR-148)\n", path.c_str(), why.c_str(),
+                             policy_source(p, verify.has_value()).c_str());
             }
             return;
         }

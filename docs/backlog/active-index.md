@@ -1,7 +1,7 @@
 ---
 type: index
 category: backlog
-last_updated: 2026-12-01
+last_updated: 2026-12-02
 ---
 
 # Active Ledger — Open Work Across All Three Repos
@@ -1183,10 +1183,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Packaging & release
 
-* [ ] **loom-py and ADR-148: a per-load way to accept an unsigned file** (a `verify=` argument). Today it is
-  `LOOM_VERIFY`, which the engine reads at every load but which is process-wide. Fetching `<file>.sig` with a Hub
-  download is done ([loom-py#103](https://github.com/loom-ai-org/loom-py/pull/103)).
-  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **loom-exporter and ADR-148.**
   * An option to sign an export with the user's own key.
   * The tests that load fresh exports set `LOOM_VERIFY` or sign them.

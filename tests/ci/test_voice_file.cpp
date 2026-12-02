@@ -56,6 +56,10 @@ int main() {
     LOOM_CHECK(throws<loom::SchemaError>(*model, kDir + "/seed_kv_voice_other_arch.gguf"));
     LOOM_CHECK(throws<loom::LoadError>(*model, kDir + "/seed_kv_voice_f16.gguf"));
     LOOM_CHECK(throws<loom::LoadError>(*model, kDir + "/no_such_voice.gguf"));
+    // ...and a host's own policy reaches the voice's signature check (ADR-148): the fixture is unsigned, so the
+    // load that LOOM_VERIFY=off lets through (ctest sets it) is refused when the host asks for require.
+    LOOM_CHECK_THROWS(loom::load_voice(*model, kDir + "/seed_kv_voice.gguf", loom::trust::Policy::Require),
+                      loom::LoadError);
 
     // 4. A model that declares no voice fingerprint takes no voice files, whatever the file says.
     auto other = loom::GgufModel::load(kDir + "/cfg_streams.gguf", backend.get());

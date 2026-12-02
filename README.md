@@ -103,6 +103,9 @@ keys you trust: those built in, the files `LOOM_TRUSTED_KEYS` names, and `~/.con
   key you do not trust, loads with a warning. Use it for your own unsigned exports.
 * `LOOM_VERIFY=off`: no check.
 
+A host can also set the policy for one load, for one file you trust: loom-py's
+`Model.from_file(path, verify=False)`, or the `verify` argument of `GgufModel::load` in C++.
+
 A machine hashes each file once: a verified file is recorded in `~/.cache/loom/verified` and not hashed again
 until it changes (`LOOM_VERIFY_CACHE=off` disables that). On a small board fed from a machine you control, you can
 also check there with `scripts/loom_sign.py verify KEYS model.gguf`, copy the file over, and run the board with
