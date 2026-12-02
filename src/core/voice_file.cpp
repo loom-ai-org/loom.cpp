@@ -30,14 +30,14 @@ std::string voice_str(const gguf_context* g, const std::string& path, const char
 
 } // namespace
 
-VoiceFile load_voice(const GgufModel& model, const std::string& path) {
+VoiceFile load_voice(const GgufModel& model, const std::string& path, std::optional<trust::Policy> verify) {
     if (!model.has_kv("loom.voice.compat")) {
         throw SchemaError("load_voice: this model (" + model.architecture() + ") declares no "
                           "'loom.voice.compat', so it takes no voice files -- its voices, if any, are "
                           "chosen some other way");
     }
     // A voice file comes from a publisher too, and is checked like a model (ADR-148).
-    trust::check_file(path, "load_voice");
+    trust::check_file(path, "load_voice", verify);
     ggml_context* raw_ctx = nullptr;
     gguf_init_params params{/*no_alloc=*/false, &raw_ctx};
     std::unique_ptr<gguf_context, GgufFree> g(gguf_init_from_file(path.c_str(), params));

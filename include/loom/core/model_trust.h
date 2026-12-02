@@ -27,9 +27,11 @@
 //            not trusted here, loads with a warning.
 //   require  only a file signed by a trusted key loads. The default.
 //
-// A host can set the policy for one load instead, with `ScopedPolicy`: loom-py's `verify=` argument.
+// A host can set the policy for one load instead: the loaders' `verify` argument (`GgufModel::load`,
+// `GgufModel::load_metadata`, `load_voice`), which is loom-py's `verify=`. Unset, they use `LOOM_VERIFY`.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,29 +43,14 @@ inline constexpr const char* kPredicateType = "https://github.com/loom-ai-org/lo
 
 enum class Policy { Off, Warn, Require };
 
-// The policy a load on this thread gets: a `ScopedPolicy` in force, else `LOOM_VERIFY`, else the default. Throws
-// LoadError for a `LOOM_VERIFY` that is not off, warn or require: a misspelt policy must not quietly become a
-// weaker one.
+// `LOOM_VERIFY`, or the default. Throws LoadError for a value that is not off, warn or require: a misspelt
+// policy must not quietly become a weaker one.
 Policy policy();
 
 // "off", "warn" or "require". Throws LoadError for anything else, naming `where` (the variable or the argument
 // it came from), for the same reason.
 Policy parse_policy(const std::string& value, const std::string& where);
 
-// A host's own policy for the loads this thread makes while it lives, in place of `LOOM_VERIFY`: one file the
-// user trusts, loaded unverified without turning the check off for the process. Per thread, because the choice
-// belongs to one load, and a load another thread makes meanwhile must not inherit it; `LOOM_VERIFY` is
-// process-wide, which is why it cannot serve here. A nested one restores the one it replaced.
-class ScopedPolicy {
-public:
-    explicit ScopedPolicy(Policy p);
-    ~ScopedPolicy();
-    ScopedPolicy(const ScopedPolicy&) = delete;
-    ScopedPolicy& operator=(const ScopedPolicy&) = delete;
-
-private:
-    int previous_;  // the override it replaced, or -1 for none
-};
 
 struct TrustedKey {
     std::string id;  // 16 hex digits
@@ -108,9 +95,13 @@ Verification verify_file(const std::string& path);
 uint64_t files_hashed();
 void forget_process_cache();
 
-// What every loader calls before it parses a GGUF: applies `policy()` to `verify_file(path)`. Throws
-// LoadError for what the policy refuses, warns on stderr for what it lets through unverified, and returns
-// without reading anything when the policy is off. `what` names the caller in the message.
-void check_file(const std::string& path, const char* what);
+// What every loader calls before it parses a GGUF: applies a policy to `verify_file(path)`. Throws LoadError
+// for what the policy refuses, warns on stderr for what it lets through unverified, and returns without reading
+// anything when the policy is off. `what` names the caller in the message.
+//
+// The policy is `verify`, the host's choice for this one load, or `policy()` when it has none. It is an argument
+// rather than a setting so it holds for exactly the load it was given to: `LOOM_VERIFY` is process-wide, and a
+// host that set it around one load would change the policy of a load another thread made meanwhile.
+void check_file(const std::string& path, const char* what, std::optional<Policy> verify = std::nullopt);
 
 } // namespace loom::trust

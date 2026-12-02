@@ -77,11 +77,20 @@ needs the file parsed first would expose that parser to every unverified file.
 
    Any other value is an error, so a misspelt policy never quietly becomes a weaker one.
 
-   **A host can set the policy for one load** with `trust::ScopedPolicy`, in place of `LOOM_VERIFY`. It is
-   loom-py's `verify=` argument (`Model.from_file(path, verify=False)`): one file the user trusts loads
-   unverified, and every other load keeps the default. It is per thread, because `LOOM_VERIFY` is process-wide.
-   A host that set it around a load would also change the policy for a load another thread made at the same
-   time. A refusal names the switch that refused it: `LOOM_VERIFY=require`, or the loader's policy.
+   **A host can set the policy for one load**, in place of `LOOM_VERIFY`: `GgufModel::load`,
+   `GgufModel::load_metadata` and `load_voice` take a `verify` argument, which is loom-py's `verify=`
+   (`Model.from_file(path, verify=False)`). One file the user trusts loads unverified, and every other load
+   keeps the default. Unset, the argument leaves the policy to `LOOM_VERIFY`, so no existing caller changes.
+   It is an argument, not a setting:
+   * `LOOM_VERIFY` is process-wide. A host that set it around one load would also change the policy for a
+     load another thread made at the same time.
+   * A per-thread setting (tried first, in this PR) fixes that, but holds only on the thread that set it. A
+     load the engine one day made on a worker thread would silently fall back to `LOOM_VERIFY`, so a host's
+     `require` could become `off` there. An argument travels with the load.
+
+   A refusal names the switch that refused it: `LOOM_VERIFY=require`, or the loader's policy. A host that
+   chose does not read `LOOM_VERIFY` at all, so a misspelt one does not fail its load.
+
 6. **A machine hashes a file once** (Linux, macOS). A file that verifies is recorded in a cache that outlives
    the process: `~/.cache/loom/verified`, `$XDG_CACHE_HOME`, or the file `LOOM_VERIFY_CACHE` names, which can
    also be `off`. An entry holds the file's device, inode, size, mtime and ctime, its SHA-256 and its signer's

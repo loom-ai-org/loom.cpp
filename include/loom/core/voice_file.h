@@ -1,5 +1,8 @@
 #pragma once
 
+#include "loom/core/model_trust.h"
+
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -27,7 +30,9 @@ struct VoiceFile {
 };
 
 // Throws `SchemaError` when `model` takes no voice files or the file was made for other weights, and
-// `LoadError` when the file is not a voice file or holds a tensor that is not F32.
-VoiceFile load_voice(const GgufModel& model, const std::string& path);
+// `LoadError` when the file is not a voice file or holds a tensor that is not F32, or when its signature
+// check refuses it (ADR-148) under `verify`, the host's policy for this load, or `LOOM_VERIFY` without one.
+VoiceFile load_voice(const GgufModel& model, const std::string& path,
+                     std::optional<trust::Policy> verify = std::nullopt);
 
 } // namespace loom
