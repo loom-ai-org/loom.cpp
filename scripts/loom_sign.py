@@ -4,11 +4,14 @@
     loom_sign.py keygen NAME                 writes NAME.key (secret, mode 0600) and NAME.pub (a trusted_keys line)
     loom_sign.py sign NAME.key FILE...        writes FILE.sig beside each FILE
     loom_sign.py verify KEYS FILE...          checks each FILE against FILE.sig and the keys in KEYS
+                 [--origin ORIGIN]            ...as from ORIGIN (e.g. hf://org/repo/x.gguf), for scoped keys
     loom_sign.py keyid NAME.pub|NAME.key      prints the key's id
 
 A signature is a detached DSSE envelope whose payload is an in-toto Statement naming the file's SHA-256 and size,
 signed with Ed25519 (see include/loom/core/model_trust.h). A NAME.pub line goes in a trusted keys file:
-LOOM_TRUSTED_KEYS, or ~/.config/loom/trusted_keys. Sign a file after its last change: a re-export needs a new
+LOOM_TRUSTED_KEYS, or ~/.config/loom/trusted_keys. A line may end in `scope=<origin pattern>` words, and a key
+with scopes vouches only for files whose origin matches one (`*` is any run of characters): the file's
+absolute path, or the ORIGIN given. Sign a file after its last change: a re-export needs a new
 signature, and the engine refuses a file that does not match the one beside it.
 
 The verification here is a second implementation of the engine's, in Python: the CI fixtures are signed with it
@@ -21,6 +24,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -67,17 +71,28 @@ def load_secret(path: Path) -> Ed25519PrivateKey:
     return Ed25519PrivateKey.from_private_bytes(base64.b64decode(value.split()[0], validate=True))
 
 
-def load_public_lines(path: Path) -> dict[str, tuple[Ed25519PublicKey, str]]:
+def scope_matches(pattern: str, origin: str) -> bool:
+    """The engine's `trust::scope_matches`: `*` is any run of characters, `/` included; all of `origin`."""
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), origin, re.DOTALL) is not None
+
+
+def load_public_lines(path: Path, origin: str | None = None) -> dict[str, tuple[Ed25519PublicKey, str]]:
+    """The keys in `path` that may vouch for a file from `origin`: all of them when it is None, else the
+    unscoped ones and those with a scope that matches it."""
     keys = {}
     for line in path.read_text().splitlines():
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
-        kind, value, *name = line.split(maxsplit=2)
+        kind, value, *rest = line.split()
         if kind != "ed25519":
-            sys.exit(f"{path}: expected 'ed25519 <base64 key> [name]', got {line!r}")
+            sys.exit(f"{path}: expected 'ed25519 <base64 key> [name] [scope=<origin pattern>]', got {line!r}")
+        scopes = [w[len("scope="):] for w in rest if w.startswith("scope=")]
+        name = " ".join(w for w in rest if not w.startswith("scope="))
+        if origin is not None and scopes and not any(scope_matches(s, origin) for s in scopes):
+            continue
         raw = base64.b64decode(value, validate=True)
-        keys[key_id(raw)] = (Ed25519PublicKey.from_public_bytes(raw), name[0] if name else "")
+        keys[key_id(raw)] = (Ed25519PublicKey.from_public_bytes(raw), name)
     return keys
 
 
@@ -149,6 +164,7 @@ def main() -> int:
     v = sub.add_parser("verify")
     v.add_argument("keys", type=Path)
     v.add_argument("files", type=Path, nargs="+")
+    v.add_argument("--origin", help="where the files came from, for scoped keys (default: each file's absolute path)")
     i = sub.add_parser("keyid")
     i.add_argument("key", type=Path)
     a = p.parse_args()
@@ -170,9 +186,9 @@ def main() -> int:
         for f in a.files:
             print(write_signature(f, signature_for(f, secret)))
     elif a.cmd == "verify":
-        keys = load_public_lines(a.keys)
         bad = 0
         for f in a.files:
+            keys = load_public_lines(a.keys, a.origin or Path(f).absolute().as_posix())
             status, detail = verify(f, keys)
             bad += status != "verified"
             print(f"{f}: {status}: {detail}")

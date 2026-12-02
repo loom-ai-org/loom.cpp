@@ -106,18 +106,22 @@ bool revoked(const std::string& id) {
     return false;
 }
 
-void add_key(std::vector<TrustedKey>& keys, const std::string& b64, const std::string& name, const std::string& where) {
-    std::string raw;
-    if (!base64_decode(b64, raw) || raw.size() != 32) {
-        throw LoadError("trusted keys (" + where + "): '" + b64 + "' is not a base64 Ed25519 public key (32 bytes)");
-    }
-    TrustedKey k;
-    std::memcpy(k.key, raw.data(), 32);
-    k.id = key_id(k.key);
-    k.name = name;
+// Adds `k` unless it is revoked. A key already there keeps one entry, whose scopes are both lines': none, if
+// either line had none, since a key trusted everywhere is not made narrower by a second, scoped line.
+void add_key(std::vector<TrustedKey>& keys, TrustedKey k) {
     if (revoked(k.id)) return;
-    for (const TrustedKey& existing : keys) {
-        if (existing.id == k.id) return;
+    for (TrustedKey& existing : keys) {
+        if (existing.id != k.id) continue;
+        if (existing.scopes.empty() || k.scopes.empty()) {
+            existing.scopes.clear();
+        } else {
+            for (const std::string& scope : k.scopes) {
+                if (std::find(existing.scopes.begin(), existing.scopes.end(), scope) == existing.scopes.end()) {
+                    existing.scopes.push_back(scope);
+                }
+            }
+        }
+        return;
     }
     keys.push_back(std::move(k));
 }
@@ -134,20 +138,12 @@ void read_keys_file(std::vector<TrustedKey>& keys, const fs::path& path, bool mu
         ++number;
         const size_t hash = line.find('#');
         if (hash != std::string::npos) line.erase(hash);
-        std::istringstream words(line);
-        std::string kind, b64;
-        if (!(words >> kind)) continue;
-        const std::string where = path.string() + ":" + std::to_string(number);
-        if (kind != "ed25519" || !(words >> b64)) {
-            throw LoadError("trusted keys (" + where + "): expected 'ed25519 <base64 key> [name]'");
-        }
-        std::string name;
-        std::getline(words >> std::ws, name);
-        add_key(keys, b64, name, where);
+        if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
+        add_key(keys, parse_key_line(line, path.string() + ":" + std::to_string(number)));
     }
 }
 
-fs::path user_keys_file() {
+fs::path user_keys_path() {
 #if defined(__EMSCRIPTEN__)
     return {};
 #elif defined(_WIN32)
@@ -472,7 +468,7 @@ Policy policy() {
 std::vector<TrustedKey> trusted_keys() {
     std::vector<TrustedKey> keys;
     for (const BuiltInKey& k : kBuiltInKeys) {
-        if (k.base64 != nullptr) add_key(keys, k.base64, k.name, "built in");
+        if (k.base64 != nullptr) add_key(keys, parse_key_line(std::string("ed25519 ") + k.base64 + " " + k.name, "built in"));
     }
     if (const char* env = std::getenv("LOOM_TRUSTED_KEYS"); env != nullptr && *env != '\0') {
 #ifdef _WIN32
@@ -488,12 +484,83 @@ std::vector<TrustedKey> trusted_keys() {
             start = end + 1;
         }
     }
-    if (const fs::path user = user_keys_file(); !user.empty()) read_keys_file(keys, user, /*must_exist=*/false);
+    if (const fs::path user = user_keys_path(); !user.empty()) read_keys_file(keys, user, /*must_exist=*/false);
     return keys;
 }
 
-Verification verify_file(const std::string& path) {
-    const std::vector<TrustedKey> keys = trusted_keys();
+TrustedKey parse_key_line(const std::string& line, const std::string& where) {
+    std::istringstream words(line);
+    std::string kind, b64, word;
+    if (!(words >> kind) || kind != "ed25519" || !(words >> b64)) {
+        throw LoadError("trusted keys (" + where + "): expected 'ed25519 <base64 key> [name] [scope=<origin pattern>]'");
+    }
+    std::string raw;
+    if (!base64_decode(b64, raw) || raw.size() != 32) {
+        throw LoadError("trusted keys (" + where + "): '" + b64 + "' is not a base64 Ed25519 public key (32 bytes)");
+    }
+    TrustedKey k;
+    std::memcpy(k.key, raw.data(), 32);
+    k.id = key_id(k.key);
+    k.source = where;
+    while (words >> word) {
+        if (word.rfind("scope=", 0) == 0) {
+            if (word.size() == 6) throw LoadError("trusted keys (" + where + "): 'scope=' names no origin pattern");
+            k.scopes.push_back(word.substr(6));
+        } else {
+            k.name += (k.name.empty() ? "" : " ") + word;
+        }
+    }
+    return k;
+}
+
+std::string user_keys_file() { return user_keys_path().string(); }
+
+bool scope_matches(const std::string& pattern, const std::string& origin) {
+    // Glob with `*` only, the classic two-pointer walk: on a mismatch, let the last `*` swallow one more character.
+    size_t p = 0, o = 0, star = std::string::npos, mark = 0;
+    while (o < origin.size()) {
+        if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            mark = o;
+        } else if (p < pattern.size() && pattern[p] == origin[o]) {
+            ++p;
+            ++o;
+        } else if (star != std::string::npos) {
+            p = star + 1;
+            o = ++mark;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == '*') ++p;
+    return p == pattern.size();
+}
+
+std::string origin_of(const std::string& path, const Options& options) {
+    if (!options.origin.empty()) return options.origin;
+    std::error_code ec;
+    const fs::path absolute = fs::absolute(path, ec);
+    return ec ? path : absolute.lexically_normal().generic_string();
+}
+
+std::vector<TrustedKey> keys_for(const std::string& path, const Options& options) {
+    const std::string origin = origin_of(path, options);
+    std::vector<TrustedKey> keys;
+    for (TrustedKey& k : trusted_keys()) {
+        const bool applies = k.scopes.empty() || std::any_of(k.scopes.begin(), k.scopes.end(), [&](const std::string& s) {
+                                 return scope_matches(s, origin);
+                             });
+        if (applies) add_key(keys, std::move(k));
+    }
+    for (size_t i = 0; i < options.keys.size(); ++i) {
+        // Not filtered by its scope: the host gave it for this load, so a scope its line carries is about others.
+        add_key(keys, parse_key_line(options.keys[i], "the loader's key " + std::to_string(i + 1)));
+    }
+    return keys;
+}
+
+Verification verify_file(const std::string& path, const Options& options) {
+    const std::vector<TrustedKey> keys = keys_for(path, options);
     std::string key_set;
     for (const TrustedKey& k : keys) key_set += k.id + ",";
     const auto cache_key = std::make_tuple(path, stamp(path), stamp(path + ".sig"), key_set);
@@ -535,11 +602,12 @@ void forget_process_cache() {
     g_cache.clear();
 }
 
-void check_file(const std::string& path, const char* what, std::optional<Policy> verify) {
+void check_file(const std::string& path, const char* what, const Options& options) {
     // Not value_or(policy()): that reads LOOM_VERIFY even when the host chose, and throws on a misspelt one.
+    const std::optional<Policy>& verify = options.verify;
     const Policy p = verify ? *verify : policy();
     if (p == Policy::Off) return;
-    const Verification v = verify_file(path);
+    const Verification v = verify_file(path, options);
     using S = Verification::Status;
     switch (v.status) {
         case S::Verified:
@@ -549,15 +617,25 @@ void check_file(const std::string& path, const char* what, std::optional<Policy>
                             v.detail + " (ADR-148).");
         case S::Unsigned:
         case S::UnknownSigner: {
-            const std::string why =
-                v.status == S::Unsigned ? "has no signature (" + path + ".sig)"
-                                        : "is signed by key " + v.key_id + ", which is not a trusted key here";
+            std::string why = v.status == S::Unsigned ? "has no signature (" + path + ".sig)"
+                                                      : "is signed by key " + v.key_id + ", which is not a trusted key here";
+            // A key the user does trust, but for other origins: say so, or the fix looks like trusting it again.
+            if (v.status == S::UnknownSigner) {
+                for (const TrustedKey& k : trusted_keys()) {
+                    if (k.id != v.key_id || k.scopes.empty()) continue;
+                    std::string scopes;
+                    for (const std::string& sc : k.scopes) scopes += (scopes.empty() ? "" : ", ") + sc;
+                    why = "is signed by key " + v.key_id + " (" + k.name + "), which is trusted only for " + scopes +
+                          " (" + k.source + "), and this file's origin is " + origin_of(path, options);
+                }
+            }
             if (p == Policy::Require) {
                 throw LoadError(std::string(what) + ": '" + path + "' " + why + ", and " + policy_source(p, verify.has_value()) +
-                                " loads only files signed by a trusted key (ADR-148). Trust its publisher's key "
-                                "(LOOM_TRUSTED_KEYS, or ~/.config/loom/trusted_keys), sign your own export with "
-                                "scripts/loom_sign.py, or load a file you trust with LOOM_VERIFY=warn or with its "
-                                "loader's own setting (loom-py: verify=False).");
+                                " loads only files signed by a trusted key (ADR-148). Trust its publisher's key (loom-py: "
+                                "loom.trust_key, or trusted_keys= for one load; else ~/.config/loom/trusted_keys or "
+                                "LOOM_TRUSTED_KEYS), sign your own export with scripts/loom_sign.py, or load a file "
+                                "you trust with LOOM_VERIFY=warn or with its loader's own setting (loom-py: "
+                                "verify=False).");
             }
             std::lock_guard<std::mutex> lock(g_cache_mutex);
             if (g_warned.insert(path).second) {

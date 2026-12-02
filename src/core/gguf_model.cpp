@@ -234,8 +234,7 @@ ggml_backend_buffer_t alloc_tensors(ggml_backend_buffer_type_t buft, const std::
 
 } // namespace
 
-std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends backends,
-                                           std::optional<trust::Policy> verify) {
+std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends backends, const trust::Options& trust_options) {
     // The weights go on the PRIMARY backend and nowhere else. When a scheduler later runs part of the
     // graph on the CPU, it is the scheduler that makes the host-side copies of whatever weights that
     // part reads -- an arrangement this loader neither knows nor needs to know about (BACKLOG.md P4.7).
@@ -247,7 +246,7 @@ std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends bac
     // ggml_tensor structs but leaves their `data` pointers null -- we bind real storage ourselves below
     // via ggml_backend_alloc_ctx_tensors, so the exact same loader works when `backend` is a GPU backend.
     // Who published it, before ggml's parser reads a byte (ADR-148).
-    trust::check_file(path, "GgufModel::load", verify);
+    trust::check_file(path, "GgufModel::load", trust_options);
     ggml_context* raw_meta_ctx = nullptr;
     gguf_init_params gguf_params{/*no_alloc=*/true, /*ctx=*/&raw_meta_ctx};
     gguf_context* raw_gguf_ctx = gguf_init_from_file(path.c_str(), gguf_params);
@@ -486,14 +485,14 @@ size_t GgufModel::weight_bytes() const {
     return total;
 }
 
-std::unique_ptr<GgufModel> GgufModel::load_metadata(const std::string& path, std::optional<trust::Policy> verify) {
+std::unique_ptr<GgufModel> GgufModel::load_metadata(const std::string& path, const trust::Options& trust_options) {
     auto model = std::unique_ptr<GgufModel>(new GgufModel());
 
     // The identical parse `load` opens with, and then it stops. `no_alloc=true` gives correctly-shaped
     // `ggml_tensor` structs with null `data`, which is all the KV accessors and `ModelContract::read`
     // ever look at -- they read the gguf context, not the tensors. What is skipped is the backend
     // buffer and the streaming loop, which is the entire cost.
-    trust::check_file(path, "GgufModel::load_metadata", verify);  // ADR-148; the load that follows reuses the result
+    trust::check_file(path, "GgufModel::load_metadata", trust_options);  // ADR-148; the load that follows reuses the result
     ggml_context* raw_meta_ctx = nullptr;
     gguf_init_params gguf_params{/*no_alloc=*/true, /*ctx=*/&raw_meta_ctx};
     gguf_context* raw_gguf_ctx = gguf_init_from_file(path.c_str(), gguf_params);
