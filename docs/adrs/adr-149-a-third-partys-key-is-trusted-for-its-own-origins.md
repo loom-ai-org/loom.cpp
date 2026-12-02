@@ -72,8 +72,10 @@ D. **Sigstore identities.** Right if third-party publishing grows. It needs Fulc
    * `trusted_keys=` on a load: keys for that load only, which also skip the pinning below.
    * `from_pretrained` from any org but loom-ai-org, under `require`, looks for `*.pub` at the repo's top level
      before downloading the model. The first time, it adds them to the user's file with
-     `scope=hf://<org>/<repo>/*` and warns. Later, a `.pub` there that is not pinned for the repo is refused
-     before the download, naming both keys and how to accept a real rotation (`untrust_key`, then load again).
+     `scope=hf://<org>/<repo>/*`, and warns unless the user already trusted them. They are pinned even then: a
+     key trusted unscoped by hand would otherwise leave the repo with no pin, and a later swap of its key would
+     look like a first use. Later, a `.pub` there that is not pinned for the repo is refused before the
+     download, naming both keys and how to accept a real rotation (`untrust_key`, then load again).
    * A loom-ai-org repo is never asked for a key: the built-in key is its only one.
 6. **`scripts/loom_sign.py verify` applies scopes too** (`--origin`), so the second implementation still agrees.
 
