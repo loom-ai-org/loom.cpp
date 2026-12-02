@@ -1,6 +1,6 @@
 ---
 type: adr
-status: proposed
+status: accepted
 date: 2026-11-28
 domain: model-coverage
 tags: [tts, phonemizer, orthography2ipa, text-front-end, lua, tokenizer]
