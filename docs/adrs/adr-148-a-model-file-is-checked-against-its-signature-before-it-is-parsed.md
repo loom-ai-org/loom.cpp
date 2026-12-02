@@ -84,7 +84,7 @@ needs the file parsed first would expose that parser to every unverified file.
    It is an argument, not a setting:
    * `LOOM_VERIFY` is process-wide. A host that set it around one load would also change the policy for a
      load another thread made at the same time.
-   * A per-thread setting (tried first, in this PR) fixes that, but holds only on the thread that set it. A
+   * A per-thread setting (loom.cpp#156 first had one) fixes that, but holds only on the thread that set it. A
      load the engine one day made on a worker thread would silently fall back to `LOOM_VERIFY`, so a host's
      `require` could become `off` there. An argument travels with the load.
 
