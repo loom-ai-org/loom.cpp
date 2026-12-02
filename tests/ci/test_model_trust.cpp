@@ -109,9 +109,9 @@ void ed25519_vectors() {
 
 using Status = loom::trust::Verification::Status;
 
-bool loads_with(const std::string& path, std::optional<loom::trust::Policy> verify) {
+bool loads_with(const std::string& path, const loom::trust::Options& options) {
     try {
-        loom::GgufModel::load_metadata(path, verify);
+        loom::GgufModel::load_metadata(path, options);
         return true;
     } catch (const loom::LoadError& e) {
         std::fprintf(stderr, "  refused: %s\n", e.what());
@@ -119,7 +119,7 @@ bool loads_with(const std::string& path, std::optional<loom::trust::Policy> veri
     }
 }
 
-bool loads(const std::string& path) { return loads_with(path, std::nullopt); }
+bool loads(const std::string& path) { return loads_with(path, {}); }
 
 }  // namespace
 
@@ -196,24 +196,24 @@ int main() {
     {
         using loom::trust::Policy;
         set_env("LOOM_VERIFY", "require");
-        LOOM_CHECK(loads_with(dir + "tampered.gguf", Policy::Off));
-        LOOM_CHECK(loads_with(dir + "unsigned.gguf", Policy::Off));
-        LOOM_CHECK(loads_with(dir + "unsigned.gguf", Policy::Warn));
-        LOOM_CHECK(!loads_with(dir + "tampered.gguf", Policy::Warn));
+        LOOM_CHECK(loads_with(dir + "tampered.gguf", {Policy::Off}));
+        LOOM_CHECK(loads_with(dir + "unsigned.gguf", {Policy::Off}));
+        LOOM_CHECK(loads_with(dir + "unsigned.gguf", {Policy::Warn}));
+        LOOM_CHECK(!loads_with(dir + "tampered.gguf", {Policy::Warn}));
         LOOM_CHECK(!loads(dir + "unsigned.gguf"));  // the next load without one is LOOM_VERIFY's again
         {
             ggml_backend_ptr backend(loom_test::test_backend());
-            LOOM_CHECK(loom::GgufModel::load(dir + "unsigned.gguf", backend.get(), Policy::Off) != nullptr);
+            LOOM_CHECK(loom::GgufModel::load(dir + "unsigned.gguf", backend.get(), {Policy::Off}) != nullptr);
             LOOM_CHECK_THROWS(loom::GgufModel::load(dir + "unsigned.gguf", backend.get()), loom::LoadError);
         }
 
         set_env("LOOM_VERIFY", "off");
-        LOOM_CHECK(loads_with(dir + "signed.gguf", Policy::Require));
-        LOOM_CHECK(!loads_with(dir + "other_signer.gguf", Policy::Require));
+        LOOM_CHECK(loads_with(dir + "signed.gguf", {Policy::Require}));
+        LOOM_CHECK(!loads_with(dir + "other_signer.gguf", {Policy::Require}));
         // The refusal names the switch that refused it, so its advice points at the right one.
         std::string message;
         try {
-            loom::GgufModel::load_metadata(dir + "unsigned.gguf", Policy::Require);
+            loom::GgufModel::load_metadata(dir + "unsigned.gguf", {Policy::Require});
         } catch (const loom::LoadError& e) {
             message = e.what();
         }
@@ -223,8 +223,8 @@ int main() {
 
         // A host that chose does not depend on LOOM_VERIFY at all, even a misspelt one.
         set_env("LOOM_VERIFY", "requier");
-        LOOM_CHECK(loads_with(dir + "signed.gguf", Policy::Require));
-        LOOM_CHECK(!loads_with(dir + "unsigned.gguf", Policy::Require));
+        LOOM_CHECK(loads_with(dir + "signed.gguf", {Policy::Require}));
+        LOOM_CHECK(!loads_with(dir + "unsigned.gguf", {Policy::Require}));
 
         LOOM_CHECK(loom::trust::parse_policy("warn", "verify") == Policy::Warn);
         LOOM_CHECK_THROWS(loom::trust::parse_policy("Off", "verify"), loom::LoadError);
@@ -241,6 +241,82 @@ int main() {
     // With no key trusted, a signed file is just a file by an unknown signer.
     set_env("LOOM_TRUSTED_KEYS", "");
     LOOM_CHECK(loom::trust::verify_file(dir + "signed.gguf").status == Status::UnknownSigner);
+
+    // Scoped keys: a publisher's key vouches for its own origins only (a Hub namespace, a directory), and a
+    // host can add keys for one load.
+    {
+        namespace fs = std::filesystem;
+        using loom::trust::Options;
+        using loom::trust::scope_matches;
+        std::string line;  // "ed25519 <key> test-key-A"
+        {
+            std::ifstream in(dir + "trusted_keys");
+            while (std::getline(in, line) && line.rfind("ed25519", 0) != 0) {}
+        }
+        LOOM_CHECK(line.rfind("ed25519 ", 0) == 0);
+        const std::string scoped = dir + "scoped_keys";
+        {
+            std::ofstream out(scoped);
+            out << line << " scope=hf://acme/* scope=" << dir << "acme/*\n";
+        }
+        set_env("LOOM_TRUSTED_KEYS", scoped);
+        set_env("LOOM_VERIFY", "require");
+        bool listed = false;
+        for (const auto& k : loom::trust::trusted_keys()) {
+            if (k.name != "test-key-A") continue;
+            listed = k.scopes.size() == 2 && k.scopes[0] == "hf://acme/*" && k.source == scoped + ":1";
+        }
+        LOOM_CHECK(listed);
+
+        LOOM_CHECK(loads_with(dir + "signed.gguf", Options{std::nullopt, {}, "hf://acme/models/m.gguf"}));
+        LOOM_CHECK(!loads_with(dir + "signed.gguf", Options{std::nullopt, {}, "hf://acme-evil/m.gguf"}));
+        LOOM_CHECK(!loads(dir + "signed.gguf"));  // its own path is not acme's
+        fs::create_directories(dir + "acme");
+        for (const char* f : {"signed.gguf", "signed.gguf.sig"}) {
+            fs::copy_file(dir + f, dir + "acme/" + f, fs::copy_options::overwrite_existing);
+        }
+        LOOM_CHECK(loads(dir + "acme/signed.gguf"));  // a directory scope, matched against the absolute path
+        // The refusal says the key is trusted, but elsewhere, so the fix is not "trust it again".
+        std::string message;
+        try {
+            loom::GgufModel::load_metadata(dir + "signed.gguf", Options{std::nullopt, {}, "hf://other/m.gguf"});
+        } catch (const loom::LoadError& e) {
+            message = e.what();
+        }
+        LOOM_CHECK(message.find("trusted only for hf://acme/*") != std::string::npos);
+        LOOM_CHECK(message.find("origin is hf://other/m.gguf") != std::string::npos);
+
+        // The same key on an unscoped line too: trusted everywhere.
+        {
+            std::ofstream out(scoped, std::ios::app);
+            out << line << "\n";
+        }
+        LOOM_CHECK(loads(dir + "signed.gguf"));
+
+        // A host's keys, for one load only; the scope its line carries is about other loads.
+        set_env("LOOM_TRUSTED_KEYS", "");
+        LOOM_CHECK(!loads(dir + "signed.gguf"));
+        LOOM_CHECK(loads_with(dir + "signed.gguf", Options{std::nullopt, {line}, ""}));
+        LOOM_CHECK(loads_with(dir + "signed.gguf", Options{std::nullopt, {line + " scope=hf://elsewhere/*"}, ""}));
+        LOOM_CHECK(!loads(dir + "signed.gguf"));
+        LOOM_CHECK(!loads_with(dir + "unsigned.gguf", Options{std::nullopt, {line}, ""}));
+        LOOM_CHECK_THROWS(loom::trust::keys_for(dir + "signed.gguf", Options{std::nullopt, {"ed25519 notakey"}, ""}),
+                          loom::LoadError);
+        LOOM_CHECK_THROWS(loom::trust::parse_key_line(line + " scope=", "test"), loom::LoadError);
+        const auto parsed = loom::trust::parse_key_line(line + " scope=hf://a/* my key", "test");
+        LOOM_CHECK(parsed.name == "test-key-A my key" && parsed.scopes.size() == 1 && parsed.source == "test");
+
+        LOOM_CHECK(scope_matches("hf://acme/*", "hf://acme/a/b.gguf"));
+        LOOM_CHECK(!scope_matches("hf://acme/*", "hf://acme"));
+        LOOM_CHECK(!scope_matches("hf://acme/*", "hf://acmex/a.gguf"));
+        LOOM_CHECK(!scope_matches("hf://acme/m.gguf", "hf://acme/m.gguf.x"));
+        LOOM_CHECK(scope_matches("hf://acme/m.gguf", "hf://acme/m.gguf"));
+        LOOM_CHECK(scope_matches("a*b*c", "aXXbYYbZc"));
+        LOOM_CHECK(!scope_matches("a*b", "ab/c"));
+        LOOM_CHECK(scope_matches("*", ""));
+        LOOM_CHECK(loom::trust::origin_of("x.gguf", Options{std::nullopt, {}, "hf://o/r/x.gguf"}) == "hf://o/r/x.gguf");
+        LOOM_CHECK(loom::trust::origin_of("x.gguf").front() == '/' || loom::trust::origin_of("x.gguf")[1] == ':');
+    }
 
 #if !defined(_WIN32)
     // The verified-file cache: a machine hashes a file once, and again only when the file changed.

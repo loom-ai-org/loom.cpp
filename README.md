@@ -104,7 +104,13 @@ keys you trust: those built in, the files `LOOM_TRUSTED_KEYS` names, and `~/.con
 * `LOOM_VERIFY=off`: no check.
 
 A host can also set the policy for one load, for one file you trust: loom-py's
-`Model.from_file(path, verify=False)`, or the `verify` argument of `GgufModel::load` in C++.
+`Model.from_file(path, verify=False)`, or the `trust::Options` argument of `GgufModel::load` in C++.
+
+A key line can end in `scope=<pattern>`, and then the key vouches only for files from a matching origin:
+`scope=hf://acme/*` for the Hub user acme's models, `scope=/srv/models/acme/*` for a directory. loom-py adds
+keys with `loom.trust_key(...)` or `python -m loom trust add`, and pins a third-party Hub repo's own `.pub` the
+first time it downloads from it, refusing a later change of key
+([ADR-149](docs/adrs/adr-149-a-third-partys-key-is-trusted-for-its-own-origins.md)).
 
 A machine hashes each file once: a verified file is recorded in `~/.cache/loom/verified` and not hashed again
 until it changes (`LOOM_VERIFY_CACHE=off` disables that). On a small board fed from a machine you control, you can

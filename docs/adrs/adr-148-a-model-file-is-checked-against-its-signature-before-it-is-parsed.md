@@ -65,6 +65,8 @@ needs the file parsed first would expose that parser to every unverified file.
    * Built in: the loom-ai-org key, once its holder generates it. The list is empty until then.
    * The files `LOOM_TRUSTED_KEYS` names. A file named there that is missing is an error.
    * The user's own `~/.config/loom/trusted_keys` (or `$XDG_CONFIG_HOME`, or `%APPDATA%` on Windows).
+   * A key can be limited to the origins it vouches for, and a third-party repo's key is pinned on first use:
+     [ADR-149](adr-149-a-third-partys-key-is-trusted-for-its-own-origins.md).
    * A compiled-in revocation list overrides all of them.
 5. **Policy, `LOOM_VERIFY`.**
    * `off`: nothing is checked.
