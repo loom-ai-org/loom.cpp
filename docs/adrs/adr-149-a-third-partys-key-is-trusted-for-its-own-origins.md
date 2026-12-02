@@ -70,12 +70,18 @@ D. **Sigstore identities.** Right if third-party publishing grows. It needs Fulc
    * `loom.trust_key(key, scope=...)`, `loom.trusted_keys()`, `loom.untrust_key(key_id)`, and
      `python -m loom trust add|list|remove`, on the user's file.
    * `trusted_keys=` on a load: keys for that load only, which also skip the pinning below.
-   * `from_pretrained` from any org but loom-ai-org, under `require`, looks for `*.pub` at the repo's top level
-     before downloading the model. The first time, it adds them to the user's file with
-     `scope=hf://<org>/<repo>/*`, and warns unless the user already trusted them. They are pinned even then: a
-     key trusted unscoped by hand would otherwise leave the repo with no pin, and a later swap of its key would
-     look like a first use. Later, a `.pub` there that is not pinned for the repo is refused before the
-     download, naming both keys and how to accept a real rotation (`untrust_key`, then load again).
+   * `from_pretrained` from any owner but loom-ai-org, under `require`, looks for `*.pub` at the repo's top
+     level before downloading the model.
+   * **One key per Hub owner.** The first repo of an owner that is used has its key added to the user's file
+     with `scope=hf://<owner>/*`, every repo of that user or org, with a warning unless the user already trusted
+     it. It is pinned even then: a key trusted unscoped by hand would otherwise leave the owner with no pin, and
+     a later swap would look like a first use. From then on, a repo of that owner publishing a different key is
+     refused before the download, naming both keys and how to accept a confirmed rotation (`untrust_key`, then
+     load again). A repo publishing more than one key is refused outright: which speaks for the owner is not
+     something to guess. A key the user added by hand for the owner's scope counts as the pin.
+   * Per owner rather than per repo: a publisher signs all its repos with one key, so a repo of the same owner
+     showing another key is the case a takeover of one repo produces, and a per-repo pin would accept it as that
+     repo's first use.
    * A loom-ai-org repo is never asked for a key: the built-in key is its only one.
 6. **`scripts/loom_sign.py verify` applies scopes too** (`--origin`), so the second implementation still agrees.
 
@@ -85,6 +91,9 @@ D. **Sigstore identities.** Right if third-party publishing grows. It needs Fulc
   first download is trusted on the repo's word, which the warning says.
 * **A key trusted for one publisher cannot vouch for another's files**, whether pinned or added by hand with a
   scope.
+* **A publisher has to use one key for all its repos**, and replacing it means every user accepts the new one
+  by hand. The publishing guide in the README says so, and `loom-export --sign-key` makes signing with that one
+  key part of the export.
 * **The format is backward compatible in one direction only.** An engine before this ADR reads `scope=...` as
   part of the key's name, and trusts the key everywhere. No released engine reads trusted keys yet (ADR-148
   ships with this one), so no user has one.

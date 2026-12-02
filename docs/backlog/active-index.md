@@ -1189,8 +1189,8 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   published GGUF and voice file and upload the `.sig` files beside them (an upload: the maintainer's go).
   *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **loom-exporter and ADR-148.**
-  * An option to sign an export with the user's own key.
-  * The tests that load fresh exports set `LOOM_VERIFY` or sign them.
+  * The tests that load fresh exports set `LOOM_VERIFY` or sign them. (Signing an export: `loom-export
+    --sign-key`, loom-exporter#104.)
   *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **Model signing: interop with the OpenSSF model-signing format** (its `model_signing` tool), once it takes
   Ed25519 keys or we take its ECDSA. The layers (DSSE, in-toto) are the same already. *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
