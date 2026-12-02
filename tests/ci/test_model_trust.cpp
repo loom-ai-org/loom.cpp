@@ -137,8 +137,12 @@ int main() {
     std::filesystem::remove(cache);
     set_env("LOOM_VERIFY_CACHE", cache);
 
+    // The built-in loom-ai-org key comes first, whatever else is trusted. Its id is the SHA-256 of the decoded key,
+    // so this also says the string in kBuiltInKeys decodes to the key that signs the zoo.
     const auto keys = loom::trust::trusted_keys();
-    LOOM_CHECK(keys.size() == 1 && keys[0].name == "test-key-A");
+    LOOM_CHECK(keys.size() == 2);
+    LOOM_CHECK(keys[0].name == "loom-ai-org" && keys[0].id == "0a745d8850e611a4");
+    LOOM_CHECK(keys[1].name == "test-key-A");
 
     // The verdicts, as Python's implementation reached them for the same files.
     const struct {
@@ -159,7 +163,7 @@ int main() {
         LOOM_CHECK(got.status == v.status);
     }
     const auto signed_v = loom::trust::verify_file(dir + "signed.gguf");
-    LOOM_CHECK(signed_v.signer == "test-key-A" && signed_v.key_id == keys[0].id && signed_v.sha256.size() == 64);
+    LOOM_CHECK(signed_v.signer == "test-key-A" && signed_v.key_id == keys[1].id && signed_v.sha256.size() == 64);
 
     // warn: a file that is not the one signed is refused; unsigned and unknown signers load.
     set_env("LOOM_VERIFY", "warn");
@@ -238,7 +242,7 @@ int main() {
     LOOM_CHECK_THROWS(loom::trust::trusted_keys(), loom::LoadError);
     LOOM_CHECK(!loads(dir + "signed.gguf"));
 
-    // With no key trusted, a signed file is just a file by an unknown signer.
+    // With only the built-in key trusted, a file signed by another key is just a file by an unknown signer.
     set_env("LOOM_TRUSTED_KEYS", "");
     LOOM_CHECK(loom::trust::verify_file(dir + "signed.gguf").status == Status::UnknownSigner);
 
