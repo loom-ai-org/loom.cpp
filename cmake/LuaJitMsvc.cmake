@@ -69,10 +69,12 @@ add_custom_command(
 )
 
 # 3. DynASM turns the x64 interpreter (vm_x64.dasc) into the encoder buildvm links. These are the
-# .bat's x64 DASMFLAGS verbatim: GC64 is the default on x64, which is what `-D P64` selects.
+# .bat's x64 DASMFLAGS without `-D FFI`, which has to agree with LUAJIT_DISABLE_FFI above (the Makefile derives
+# one from the other): with it, buildvm_arch.h uses FFI types that buildvm is compiled without. GC64 is the
+# default on x64, which is what `-D P64` selects.
 add_custom_command(
     OUTPUT ${LUAJIT_SRC_DIR}/host/buildvm_arch.h
-    COMMAND luajit_minilua ../dynasm/dynasm.lua -LN -D WIN -D JIT -D FFI -D ENDIAN_LE -D FPU -D P64
+    COMMAND luajit_minilua ../dynasm/dynasm.lua -LN -D WIN -D JIT -D ENDIAN_LE -D FPU -D P64
             -o host/buildvm_arch.h vm_x64.dasc
     DEPENDS luajit_minilua ${LUAJIT_SRC_DIR}/vm_x64.dasc
     WORKING_DIRECTORY ${LUAJIT_SRC_DIR}
