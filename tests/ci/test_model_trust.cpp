@@ -189,6 +189,42 @@ int main() {
     set_env("LOOM_VERIFY", "off");
     LOOM_CHECK(loads(dir + "tampered.gguf"));
 
+    // A host's per-load policy (loom-py's verify=) takes LOOM_VERIFY's place for this thread while it lives.
+    set_env("LOOM_VERIFY", "require");
+    {
+        const loom::trust::ScopedPolicy off(loom::trust::Policy::Off);
+        LOOM_CHECK(loads(dir + "tampered.gguf"));
+        LOOM_CHECK(loads(dir + "unsigned.gguf"));
+        {
+            const loom::trust::ScopedPolicy warn(loom::trust::Policy::Warn);
+            LOOM_CHECK(loads(dir + "unsigned.gguf"));
+            LOOM_CHECK(!loads(dir + "tampered.gguf"));
+        }
+        LOOM_CHECK(loom::trust::policy() == loom::trust::Policy::Off);  // the nested one restored this one
+        // Not inherited: a load another thread makes meanwhile still gets LOOM_VERIFY.
+        bool other_refused = false;
+        std::thread([&] { other_refused = !loads(dir + "unsigned.gguf"); }).join();
+        LOOM_CHECK(other_refused);
+    }
+    LOOM_CHECK(!loads(dir + "unsigned.gguf"));  // and gone with its scope
+    {
+        set_env("LOOM_VERIFY", "off");
+        const loom::trust::ScopedPolicy require(loom::trust::Policy::Require);
+        LOOM_CHECK(loads(dir + "signed.gguf"));
+        // The refusal names the switch that refused it, so its advice points at the right one.
+        std::string message;
+        try {
+            loom::GgufModel::load_metadata(dir + "unsigned.gguf");
+        } catch (const loom::LoadError& e) {
+            message = e.what();
+        }
+        LOOM_CHECK(message.find("the loader's policy (require)") != std::string::npos);
+        LOOM_CHECK(message.find("LOOM_VERIFY=require") == std::string::npos);
+    }
+    LOOM_CHECK(loads(dir + "tampered.gguf"));  // back to LOOM_VERIFY=off
+    LOOM_CHECK(loom::trust::parse_policy("warn", "verify") == loom::trust::Policy::Warn);
+    LOOM_CHECK_THROWS(loom::trust::parse_policy("Off", "verify"), loom::LoadError);
+
     // A misspelt policy, or a keys file that is not there, is an error rather than a weaker check.
     set_env("LOOM_VERIFY", "requier");
     LOOM_CHECK(!loads(dir + "signed.gguf"));

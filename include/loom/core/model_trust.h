@@ -26,6 +26,8 @@
 //   warn     a file that does not match its signature is refused; an unsigned file, or one signed by a key
 //            not trusted here, loads with a warning.
 //   require  only a file signed by a trusted key loads. The default.
+//
+// A host can set the policy for one load instead, with `ScopedPolicy`: loom-py's `verify=` argument.
 
 #include <cstdint>
 #include <string>
@@ -39,9 +41,29 @@ inline constexpr const char* kPredicateType = "https://github.com/loom-ai-org/lo
 
 enum class Policy { Off, Warn, Require };
 
-// `LOOM_VERIFY`, or the default. Throws LoadError for a value that is not off, warn or require: a misspelt
-// policy must not quietly become a weaker one.
+// The policy a load on this thread gets: a `ScopedPolicy` in force, else `LOOM_VERIFY`, else the default. Throws
+// LoadError for a `LOOM_VERIFY` that is not off, warn or require: a misspelt policy must not quietly become a
+// weaker one.
 Policy policy();
+
+// "off", "warn" or "require". Throws LoadError for anything else, naming `where` (the variable or the argument
+// it came from), for the same reason.
+Policy parse_policy(const std::string& value, const std::string& where);
+
+// A host's own policy for the loads this thread makes while it lives, in place of `LOOM_VERIFY`: one file the
+// user trusts, loaded unverified without turning the check off for the process. Per thread, because the choice
+// belongs to one load, and a load another thread makes meanwhile must not inherit it; `LOOM_VERIFY` is
+// process-wide, which is why it cannot serve here. A nested one restores the one it replaced.
+class ScopedPolicy {
+public:
+    explicit ScopedPolicy(Policy p);
+    ~ScopedPolicy();
+    ScopedPolicy(const ScopedPolicy&) = delete;
+    ScopedPolicy& operator=(const ScopedPolicy&) = delete;
+
+private:
+    int previous_;  // the override it replaced, or -1 for none
+};
 
 struct TrustedKey {
     std::string id;  // 16 hex digits
