@@ -2,6 +2,7 @@
 #include "loom/core/model_trust.h"
 #include "loom/core/graph_topology.h"
 #include "loom/loom_errors.h"
+#include "utf8_path.h"
 
 #include <ggml-alloc.h>
 
@@ -359,7 +360,7 @@ std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends bac
     if (model->repack_buf_) ggml_backend_buffer_set_usage(model->repack_buf_.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     model->weights_buf_.reset(buf);
 
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(utf8_path(path), std::ios::binary);
     if (!file) {
         throw LoadError("GgufModel::load: failed to reopen '" + path + "' to read tensor data");
     }
@@ -759,7 +760,7 @@ ggml_tensor* GgufModel::plain_copy(ggml_tensor* w) {
     }
     ggml_backend_buffer_set_usage(buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     std::vector<uint8_t> bytes(ggml_nbytes(w));
-    std::ifstream file(path_, std::ios::binary);
+    std::ifstream file(utf8_path(path_), std::ios::binary);
     file.seekg(static_cast<std::streamoff>(r.file_offset));
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!file) {
@@ -804,7 +805,7 @@ ggml_tensor* GgufModel::primary_copy(ggml_tensor* w) {
     }
     ggml_backend_buffer_set_usage(buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     std::vector<uint8_t> bytes(ggml_nbytes(w));
-    std::ifstream file(path_, std::ios::binary);
+    std::ifstream file(utf8_path(path_), std::ios::binary);
     file.seekg(static_cast<std::streamoff>(r.file_offset));
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!file) {

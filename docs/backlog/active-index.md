@@ -1207,10 +1207,6 @@ before loom-py's card gate can run against it — `git -C vendor/loom.cpp fetch 
 `checkout <sha>` → rebuild → commit the pointer. A release pins that submodule at `main`'s tip, and
 **that pin is what the wheels are built from**.
 
-* [ ] **Windows wheels in CI.** loom-py builds on Windows with MSVC and its `tests/ci` pass there (verified by
-  hand on a Celeron N4100, 2026-11-07), but nothing builds it automatically. Needs a `windows-latest` row in
-  `wheels.yml` and `ci.yml` (the base wheel and `rt-vulkan`, which needs the Vulkan SDK on the runner), then
-  publishing `win_amd64` with the next release, and README/PLATFORMS saying so. *Context: [ADR-096](../adrs/adr-096-windows-builds-with-msvc-and-luajit-is-built-by-cmake.md)*
 * [ ] **Republish flan-t5-small once `feat/t5-bias-in-graph` (loom-exporter) merges.** The encoder's
   bias moved into the graph (ADR-074), so the GGUF changes: a `positions` input replaces
   `position_bias`, a 257x6 `enc_rel_bias` weight is added, and the driver drops `ENC_REL_BIAS`. It

@@ -3,6 +3,8 @@
 #include "loom/core/sha256.h"
 #include "loom/loom_errors.h"
 
+#include "utf8_path.h"
+
 #include <nlohmann/json.hpp>
 
 extern "C" {
@@ -129,7 +131,7 @@ void add_key(std::vector<TrustedKey>& keys, TrustedKey k) {
 void read_keys_file(std::vector<TrustedKey>& keys, const fs::path& path, bool must_exist) {
     std::ifstream in(path);
     if (!in) {
-        if (must_exist) throw LoadError("LOOM_TRUSTED_KEYS names '" + path.string() + "', which cannot be read");
+        if (must_exist) throw LoadError("LOOM_TRUSTED_KEYS names '" + path_utf8(path) + "', which cannot be read");
         return;
     }
     std::string line;
@@ -139,7 +141,7 @@ void read_keys_file(std::vector<TrustedKey>& keys, const fs::path& path, bool mu
         const size_t hash = line.find('#');
         if (hash != std::string::npos) line.erase(hash);
         if (line.find_first_not_of(" \t\r") == std::string::npos) continue;
-        add_key(keys, parse_key_line(line, path.string() + ":" + std::to_string(number)));
+        add_key(keys, parse_key_line(line, path_utf8(path) + ":" + std::to_string(number)));
     }
 }
 
@@ -147,7 +149,7 @@ fs::path user_keys_path() {
 #if defined(__EMSCRIPTEN__)
     return {};
 #elif defined(_WIN32)
-    const char* appdata = std::getenv("APPDATA");
+    const wchar_t* appdata = _wgetenv(L"APPDATA");  // wide: the narrow one loses what the code page lacks
     return appdata && *appdata ? fs::path(appdata) / "loom" / "trusted_keys" : fs::path{};
 #else
     const char* xdg = std::getenv("XDG_CONFIG_HOME");
@@ -185,16 +187,16 @@ Verification invalid(std::string detail, std::string id = {}) {
 }
 
 Verification verify_uncached(const std::string& path, const std::vector<TrustedKey>& keys) {
-    const fs::path sig_path = path + ".sig";
+    const fs::path sig_path = utf8_path(path + ".sig");
     std::error_code ec;
     if (!fs::exists(sig_path, ec)) {
         Verification v;
         v.status = Verification::Status::Unsigned;
-        v.detail = "no signature (" + sig_path.string() + ")";
+        v.detail = "no signature (" + path_utf8(sig_path) + ")";
         return v;
     }
     const uintmax_t sig_size = fs::file_size(sig_path, ec);
-    if (ec || sig_size > kMaxSignatureBytes) return invalid(sig_path.string() + " is not a signature file");
+    if (ec || sig_size > kMaxSignatureBytes) return invalid(path_utf8(sig_path) + " is not a signature file");
     std::ifstream in(sig_path, std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 
@@ -202,7 +204,7 @@ Verification verify_uncached(const std::string& path, const std::vector<TrustedK
     if (!envelope.is_object() || !envelope.contains("payloadType") || !envelope["payloadType"].is_string() ||
         !envelope.contains("payload") || !envelope["payload"].is_string() || !envelope.contains("signatures") ||
         !envelope["signatures"].is_array()) {
-        return invalid(sig_path.string() + " is not a DSSE envelope");
+        return invalid(path_utf8(sig_path) + " is not a DSSE envelope");
     }
     const std::string type = envelope["payloadType"].get<std::string>();
     if (type != kPayloadType) return invalid("payloadType is '" + type + "', not '" + kPayloadType + "'");
@@ -513,7 +515,7 @@ TrustedKey parse_key_line(const std::string& line, const std::string& where) {
     return k;
 }
 
-std::string user_keys_file() { return user_keys_path().string(); }
+std::string user_keys_file() { return path_utf8(user_keys_path()); }
 
 bool scope_matches(const std::string& pattern, const std::string& origin) {
     // Glob with `*` only, the classic two-pointer walk: on a mismatch, let the last `*` swallow one more character.
@@ -539,8 +541,8 @@ bool scope_matches(const std::string& pattern, const std::string& origin) {
 std::string origin_of(const std::string& path, const Options& options) {
     if (!options.origin.empty()) return options.origin;
     std::error_code ec;
-    const fs::path absolute = fs::absolute(path, ec);
-    return ec ? path : absolute.lexically_normal().generic_string();
+    const fs::path absolute = fs::absolute(utf8_path(path), ec);
+    return ec ? path : absolute.lexically_normal().generic_u8string();
 }
 
 std::vector<TrustedKey> keys_for(const std::string& path, const Options& options) {
@@ -563,7 +565,7 @@ Verification verify_file(const std::string& path, const Options& options) {
     const std::vector<TrustedKey> keys = keys_for(path, options);
     std::string key_set;
     for (const TrustedKey& k : keys) key_set += k.id + ",";
-    const auto cache_key = std::make_tuple(path, stamp(path), stamp(path + ".sig"), key_set);
+    const auto cache_key = std::make_tuple(path, stamp(utf8_path(path)), stamp(utf8_path(path + ".sig")), key_set);
     {
         std::lock_guard<std::mutex> lock(g_cache_mutex);
         if (auto it = g_cache.find(cache_key); it != g_cache.end()) return it->second;

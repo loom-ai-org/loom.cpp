@@ -111,8 +111,13 @@ The rest, each where it belongs:
   precision, heat, the display, memory, the GPU timeout and the driver version (31.0.101.2112, .2115). On a
   5 V 4 A supply (2026-11-10, driver .2140), all 38 Vulkan launches completed over about an hour of GPU load.
   The board peaked at 50 °C, and Windows applied no thermal limit.
-* A runner job (`windows-latest`) in loom-py's `wheels.yml` is what makes this a shipped platform.
-  Until then the wheel is built by hand.
+* **Built in CI and published to PyPI from the release after 1.0.0** (2026-12-02; the 1.0.0 wheels were built by
+  hand). loom-py's `wheels.yml` builds the base wheel for CPython 3.10-3.13 and the Vulkan wheel on `windows-2022`,
+  which has the Visual Studio this ADR was verified with.
+  * cibuildwheel's default `delvewheel` step is off. It renames the DLLs `_loom.pyd` imports, and the backend
+    DLLs loaded at run time look for `ggml-base.dll` by name.
+  * The wheel carries `msvcp140.dll`, used only on a PC without the Visual C++ Redistributable. Every release is
+    checked in a Windows image without one.
 
 ## Related
 

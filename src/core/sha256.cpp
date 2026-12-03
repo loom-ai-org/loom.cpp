@@ -2,6 +2,8 @@
 
 #include "loom/loom_errors.h"
 
+#include "utf8_path.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -230,7 +232,12 @@ Sha256::Digest Sha256::of(const void* data, size_t size) {
 }
 
 Sha256::Digest Sha256::of_file(const std::string& path, uint64_t* size_out) {
-    std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(std::fopen(path.c_str(), "rb"), &std::fclose);
+#ifdef _WIN32
+    std::FILE* const opened = _wfopen(utf8_path(path).c_str(), L"rb");
+#else
+    std::FILE* const opened = std::fopen(path.c_str(), "rb");
+#endif
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(opened, &std::fclose);
     if (!f) throw LoadError("cannot open '" + path + "' to compute its SHA-256");
     std::vector<uint8_t> chunk(4u << 20);
     Sha256 h;
