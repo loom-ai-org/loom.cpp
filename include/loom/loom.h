@@ -63,6 +63,7 @@
 #include "loom/core/cosyvoice3_vocab.h"
 #include "loom/core/kale_tts_vocab.h"
 #include "loom/core/voice_file.h"
+#include "loom/core/grapheme_vocab.h"
 #include "loom/core/phoneme_vocab.h"
 #include "loom/core/rule_based_phonemizer.h"
 #include "loom/core/unicode.h"

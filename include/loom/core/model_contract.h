@@ -114,6 +114,9 @@ struct ModelContract {
     // WARNING, never a failure: the rules are a superset of what these checkpoints were trained on and
     // a newer set is expected to be an improvement.
     std::string phonemizer_ruleset;
+    // What a host's text door does with text when the file reads both (ADR-150): "graphemes" or
+    // "phonemes" (`loom.text.default_input`). Absent reads as "phonemes".
+    std::string default_input = "phonemes";
     // Language codes this model handles, when it says.
     std::vector<std::string> languages;
     // The Lua functions the driver defines, when the export lists them. Empty means "ask the driver",

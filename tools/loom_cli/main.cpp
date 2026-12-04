@@ -61,6 +61,8 @@ void print_usage(const char* argv0) {
                   "  --out <path.wav>              for a model whose answer is AUDIO: synthesise and\n"
                   "                                write it. --prompt is the text, the IPA phonemes or\n"
                   "                                the codes, depending on what the file declares\n"
+                  "  --text-input graphemes|phonemes  how a phoneme voice with a grapheme table reads\n"
+                  "                                --prompt; omitted, the file's loom.text.default_input\n"
                   "  --voice <voice.gguf>          a voice file for a model that takes one (pocket-tts's,\n"
                   "                                cosyvoice3's and voxtral-tts's `voices/*.gguf`); refused if made for\n"
                   "                                other weights\n"
@@ -870,6 +872,7 @@ int main(int argc, char** argv) {
     std::string ref_text;
     std::string wav_path;
     std::string language_name;
+    std::string text_input;
     std::string task_name;
     std::string target_language_name;
     bool timestamps = false;
@@ -921,6 +924,8 @@ int main(int argc, char** argv) {
             has_ref_text = true;
         } else if (arg == "--voice" && i + 1 < argc) {
             voice_path = argv[++i];
+        } else if (arg == "--text-input" && i + 1 < argc) {
+            text_input = argv[++i];
         } else if (arg == "--language" && i + 1 < argc) {
             // Optional by design. Omitted, a driver that can detect the language does; one that cannot
             // uses its own default. See run_asr.
@@ -1514,6 +1519,34 @@ int main(int argc, char** argv) {
                 // file's first language.
                 std::string phonemes = prompt_text;
                 const auto tokenizer = loom::Tokenizer::load(*model);
+                // ADR-150: a file with a grapheme table can read the prompt as written text.
+                const std::string reading = text_input.empty() ? contract.default_input : text_input;
+                if (reading != "graphemes" && reading != "phonemes") {
+                    std::fprintf(stderr, "error: text input '%s' is neither 'graphemes' nor 'phonemes'\n",
+                                 reading.c_str());
+                    return 1;
+                }
+                if (reading == "graphemes" && !tokenizer->has_graphemes()) {
+                    std::fprintf(stderr, "error: this file has no grapheme table, so it cannot read "
+                                         "--prompt as written text\n");
+                    return 1;
+                }
+                if (reading == "graphemes") {
+                    size_t unknown = 0;
+                    const auto ids = tokenizer->encode_graphemes(prompt_text, &unknown);
+                    std::printf("  encode_graphemes(\"%s\") -> [", prompt_text.c_str());
+                    for (size_t i = 0; i < ids.size(); ++i) std::printf("%s%d", i ? ", " : "", ids[i]);
+                    std::printf("]\n");
+                    if (unknown > 0) {
+                        std::printf("  %zu character%s not in this model's tables, dropped\n", unknown,
+                                    unknown == 1 ? "" : "s");
+                    }
+                    if (!out_wav.empty()) {
+                        return synthesize(*model, backends, ids, "tokens", extra_inputs, out_wav,
+                                          rate_override(extra_inputs), synth_seed, stream_ms > 0);
+                    }
+                    return 0;
+                }
                 if (tokenizer->has_phonemizer()) {
                     const auto result = tokenizer->phonemize(prompt_text, language_name);
                     phonemes = result.ipa;

@@ -80,6 +80,7 @@ add_library(loom_engine
     src/core/voxcpm_vocab.cpp
     src/core/cosyvoice3_vocab.cpp
     src/core/voice_file.cpp
+    src/core/grapheme_vocab.cpp
     src/core/phoneme_vocab.cpp
     src/core/rule_based_phonemizer.cpp
     src/core/supertonic_text_vectorizer.cpp
