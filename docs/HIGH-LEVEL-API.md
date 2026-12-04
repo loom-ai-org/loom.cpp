@@ -112,7 +112,7 @@ loom.task                    str    canonical name from tasks.py
 loom.entry_points            str[]  Lua functions the driver defines ("infer", ...)
 loom.input.kind              str    "text" | "token_ids" | "phoneme_ids" | "audio_codes" | "audio" | "image"
 loom.output.kind             str    "text" | "token_ids" | "audio" | "class" | "embeddings"
-loom.output.granularity      str    "token" | "frame" | "clip" -- how many answers (absent on `class` = token)
+loom.output.granularity      str    "token" | "frame" | "clip" | "mask" -- how many answers (absent on `class` = token)
 loom.output.frame_rate       f32    frames per second of a `frame` output
 loom.output.frame_offset     f32    where frame 0 starts, in seconds (written only when not 0)
 loom.output.embedding_dim    i32    width of one row of an `embeddings` output (required at `frame`)
@@ -122,6 +122,11 @@ The `output.*` keys are [ADR-062](adrs/adr-062-a-classifier-says-how-many-answer
 `class` meant "one per token" while family 12 was the only classifier, and family 13 added a
 distribution per frame (VAD, segmentation), one per clip (language id), an embedding per clip and an
 embedding per frame (WakeHuBERT, whose width is what `embedding_dim` declares).
+
+`mask` is one answer per `[MASK]` in the text, for a masked language model, whose classes are its own
+vocabulary. Such a file can answer a second interface: one that lists `embed` in `loom.entry_points` and
+declares `loom.output.embedding_dim` also answers `text2embeddings`, a row per token
+([ADR-151](adrs/adr-151-a-masked-language-model-answers-two-interfaces.md)).
 
 `audio_codes` does NOT fold onto `text` the way `token_ids` and `phoneme_ids` do, and the asymmetry is
 argued in [ADR-020](adrs/adr-020-audio-codes-is-its-own-modality.md): those two fold because text is
@@ -191,6 +196,8 @@ loom::audio::transcribe(bridge, model, waveform, opts) -> Transcription   EXISTS
 loom::speech::synthesize(bridge, model, ids, opts) -> Waveform      NEW — thin: pad the text axis,
                                                                     apply declared sampler/voice defaults
 loom::text::classify(bridge, model, tokens, opts) -> [TokenLabel]   P5 — one class per token
+loom::text::fill_mask(bridge, model, tokens, top_k) -> [MaskFill]   ADR-151 — candidates per [MASK]
+loom::text::embed(bridge, model, tokens) -> TokenEmbeddings         ADR-151 — one row per token
 ```
 
 `loom::text::classify` is the case where the "it was written twice and drifted" argument does NOT
@@ -242,6 +249,8 @@ model.transcribe(audio, *, language=None, task=None, target_language=None, times
 model.synthesize(text=None, *, phonemes=None, tokens=None,
                  voice=None, steps=None, seed=None, language=None) -> Audio
 model.classify(tokens, *, strip_special=True) -> Classification    # P5, family 12
+model.fill_mask(tokens, *, top_k=5) -> MaskFills                     # ADR-151 (text2class)
+model.embed_text(tokens) -> TokenEmbeddings                          # ADR-151 (text2embeddings)
 model.classify_audio(waveform) -> AudioClasses                       # P5, family 13 (speech2class)
 model.embed(waveform) -> list[float] | FrameEmbeddings               # P5, family 13 (speech2embeddings)
 ```
