@@ -1275,6 +1275,24 @@ add_test(NAME test_phoneme_vocab COMMAND test_phoneme_vocab)
 set_tests_properties(test_phoneme_vocab PROPERTIES LABELS ci)
 set_tests_properties(test_phoneme_vocab PROPERTIES FIXTURES_REQUIRED "phoneme_vocab_gguf_fixture;byte_vocab_gguf_fixture")
 
+# --- The grapheme reading of a phoneme voice (GraphemeVocab, ADR-150), against the ids the phoonnx
+#     PhoneVITS tokenizer gives for two real voice configs. Reads phoneme_vocab_test.gguf as a file with
+#     no grapheme table. ---
+add_test(
+    NAME gen_grapheme_vocab_gguf_fixture
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_grapheme_vocab_gguf.py
+            ${LOOM_FIXTURE_DIR}
+)
+set_tests_properties(gen_grapheme_vocab_gguf_fixture PROPERTIES LABELS ci)
+set_tests_properties(gen_grapheme_vocab_gguf_fixture PROPERTIES FIXTURES_SETUP grapheme_vocab_gguf_fixture)
+
+add_executable(test_grapheme_vocab ci/test_grapheme_vocab.cpp)
+target_link_libraries(test_grapheme_vocab PRIVATE loom::engine)
+target_compile_definitions(test_grapheme_vocab PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
+add_test(NAME test_grapheme_vocab COMMAND test_grapheme_vocab)
+set_tests_properties(test_grapheme_vocab PROPERTIES LABELS ci)
+set_tests_properties(test_grapheme_vocab PROPERTIES FIXTURES_REQUIRED "grapheme_vocab_gguf_fixture;phoneme_vocab_gguf_fixture")
+
 # --- The rule-based phonemizer a file carries as a script plus data (ADR-145), against a toy script. ---
 add_test(
     NAME gen_rule_based_phonemizer_gguf_fixture
