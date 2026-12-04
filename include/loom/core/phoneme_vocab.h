@@ -52,6 +52,10 @@ public:
     // fail. `unknown` reports how many were dropped, for a caller that wants to notice.
     std::vector<int32_t> encode(const std::string& phonemes, size_t* unknown = nullptr) const;
 
+    // The longest-match ids alone, with no assembly: what a `[[...]]` span of written text
+    // contributes (GraphemeVocab, ADR-150).
+    std::vector<int32_t> lookup(const std::string& phonemes, size_t* unknown = nullptr) const;
+
     // Ids back to the symbols they name, with the assembly ids omitted -- what a caller wants when
     // inspecting what a model was actually handed.
     std::string decode(const std::vector<int32_t>& ids) const;

@@ -42,7 +42,7 @@ const std::string& PhonemeVocab::piece(int32_t id) const {
     return tokens_[static_cast<size_t>(id)];
 }
 
-std::vector<int32_t> PhonemeVocab::encode(const std::string& phonemes, size_t* unknown) const {
+std::vector<int32_t> PhonemeVocab::lookup(const std::string& phonemes, size_t* unknown) const {
     std::vector<int32_t> body;
     size_t dropped = 0;
 
@@ -75,6 +75,11 @@ std::vector<int32_t> PhonemeVocab::encode(const std::string& phonemes, size_t* u
     }
 
     if (unknown != nullptr) *unknown = dropped;
+    return body;
+}
+
+std::vector<int32_t> PhonemeVocab::encode(const std::string& phonemes, size_t* unknown) const {
+    const std::vector<int32_t> body = lookup(phonemes, unknown);
 
     // The assembly the checkpoint declared. Piper: [BOS, p1, blank, p2, blank, ..., pn, blank, EOS],
     // with no blank right after BOS -- which is why the blank follows each phoneme rather than
