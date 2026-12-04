@@ -66,6 +66,7 @@ ModelContract ModelContract::read(const GgufModel& model) {
     c.phoneme_alphabet = opt_str(model, "text.phoneme_alphabet");
     c.phonemizer_ruleset = opt_str(model, "phonemizer.ruleset");
     c.languages = opt_arr_str(model, "loom.text.languages");
+    if (model.has_kv("loom.text.default_input")) c.default_input = model.kv_str("loom.text.default_input");
     c.labels = opt_arr_str(model, "loom.labels");
     c.stream_labels = opt_arr_str(model, "loom.stream.labels");
     c.entry_points = opt_arr_str(model, "loom.entry_points");

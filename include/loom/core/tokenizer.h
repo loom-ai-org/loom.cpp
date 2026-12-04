@@ -33,6 +33,7 @@ class ByteVocab;
 class SupertonicTextVectorizer;
 class PlamoVocab;
 class PhonemeVocab;
+class GraphemeVocab;
 class CtcVocab;
 class F5Vocab;
 class ChatterboxVocab;
@@ -56,6 +57,10 @@ public:
     std::vector<int32_t> encode(const std::string& text, const std::string& lang = std::string{}) const;
     // The bytes as the vocabulary spells them: a byte-level BPE token may end inside a UTF-8 character.
     std::string decode(const std::vector<int32_t>& ids) const;
+    // Written text through the grapheme table of a "phonemes" file (ADR-150); `[[...]]` spans are phones.
+    // Throws Error for a file with no grapheme table.
+    std::vector<int32_t> encode_graphemes(const std::string& text, size_t* unknown = nullptr) const;
+    bool has_graphemes() const { return grapheme_ != nullptr; }
     // The language `encode` uses when none is named; empty for every family but supertonic.
     std::string default_lang() const;
 
@@ -79,6 +84,7 @@ private:
     std::unique_ptr<SupertonicTextVectorizer> supertonic_;
     std::unique_ptr<PlamoVocab> plamo_;
     std::unique_ptr<PhonemeVocab> phoneme_;
+    std::unique_ptr<GraphemeVocab> grapheme_;  // reads phoneme_, so declared after it
     std::unique_ptr<CtcVocab> ctc_;
     std::unique_ptr<F5Vocab> f5_;
     std::unique_ptr<ChatterboxVocab> chatterbox_;

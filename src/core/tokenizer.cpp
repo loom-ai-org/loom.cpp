@@ -6,6 +6,7 @@
 #include "loom/core/cosyvoice3_vocab.h"
 #include "loom/core/ctc_vocab.h"
 #include "loom/core/f5_vocab.h"
+#include "loom/core/grapheme_vocab.h"
 #include "loom/core/kale_tts_vocab.h"
 #include "loom/core/phoneme_vocab.h"
 #include "loom/core/plamo_vocab.h"
@@ -37,6 +38,7 @@ std::unique_ptr<Tokenizer> Tokenizer::load(const GgufModel& model) {
     // The phoneme-input TTS families: IPA in, model-ready ids out, assembly included.
     else if (k == "phonemes") {
         t->phoneme_ = PhonemeVocab::load(model);
+        t->grapheme_ = GraphemeVocab::load(model, *t->phoneme_);
         t->phonemizer_ = RuleBasedPhonemizer::load(model);
     }
     else if (k == "ctc") t->ctc_ = CtcVocab::load(model);
@@ -127,6 +129,11 @@ std::vector<int32_t> Tokenizer::encode(const std::string& text, const std::strin
     if (soprano_) return soprano_->encode(text);
     if (plamo_) return plamo_->encode(text);
     return supertonic_->tokenize(text, lang);  // empty lang: the file's own default
+}
+
+std::vector<int32_t> Tokenizer::encode_graphemes(const std::string& text, size_t* unknown) const {
+    if (!grapheme_) throw Error("Tokenizer: this file carries no grapheme table (tokenizer.ggml.grapheme.tokens)");
+    return grapheme_->encode(text, unknown);
 }
 
 std::string Tokenizer::decode(const std::vector<int32_t>& ids) const {
