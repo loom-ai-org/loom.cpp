@@ -1065,6 +1065,11 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
 * [ ] **ADR-145: the exporter option.** loom-exporter `--phonemizer` writes the `loom.phonemizer.*` keys into a
   phoneme voice. *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
+* [ ] **ADR-150: the engine reader.** `loom::GraphemeVocab`, `Tokenizer::encode_graphemes` and the text door's
+  `loom.text.default_input`, checked against the phoonnx PhoneVITS tokenizer on a baked voice.
+  *Context: [ADR-150](../adrs/adr-150-a-phoneme-voice-with-a-grapheme-table-takes-written-text.md)*
+* [ ] **ADR-150: the exporter.** The VITS export config writes the grapheme keys from a baked PhoneVITS
+  checkpoint (loom-exporter #103). *Context: [ADR-150](../adrs/adr-150-a-phoneme-voice-with-a-grapheme-table-takes-written-text.md)*
 * [ ] **ADR-145: re-export `TigreGotico/kab-DZ-miro-loom` in this layout**, with the exporter option, and point
   ADR-145's Measured table at it. *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
 * [ ] **A streaming API for every model that can stream: the rest of the survey.** The live door is built
