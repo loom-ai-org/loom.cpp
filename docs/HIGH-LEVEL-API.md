@@ -160,6 +160,13 @@ Text front end and TTS synthesis:
 loom.text.frontend           str    "vocab" | "phonemes"
 loom.text.phoneme_alphabet   str    "ipa" | "arpabet" | ...
 loom.text.languages          str[]
+loom.text.default_input      str    "graphemes" | "phonemes": what the text door does with text when the file
+                                    allows both; absent means "phonemes" (ADR-150, proposed)
+tokenizer.ggml.grapheme.tokens    str[]  the written characters of a voice that reads text with no phonemizer,
+                                         one NFC codepoint each, in id order (ADR-150, proposed)
+tokenizer.ggml.grapheme.first_id  int32  the id of the first grapheme; the ids are contiguous, after the phones
+tokenizer.ggml.grapheme.space_id  int32  the id each whitespace character of the text gives
+tokenizer.ggml.grapheme.casing    str    "none" | "lower": applied to the text before the lookup
 loom.phonemizer.kind         str    "lua": the file carries a rule-based phonemizer (ADR-145)
 loom.phonemizer.script       str    the phonemizer script: phonemize(codepoints, lang), optional set_lexicon
 loom.phonemizer.data.<code>  str    the data of language <code>, an entry of loom.text.languages
