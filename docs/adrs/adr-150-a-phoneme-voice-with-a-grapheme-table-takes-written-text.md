@@ -133,14 +133,25 @@ keys above. The `loom.text.*` key goes through `TTSVitsExportConfig.contract()`.
 
 ## Measured
 
-Nothing yet. The engine reader is checked against phoonnx on a baked voice: for a set of texts with and
-without spans, `encode_graphemes` gives the ids that the phoonnx PhoneVITS tokenizer gives, and the audio of
-the two runtimes is compared as the VITS export is.
+`tests/ci/test_grapheme_vocab.cpp` reads 25 texts with and without spans through two pt-PT voice configs
+(`text_casing: ignore` and `lower`, the same phone table). The reference ids are the ids of the phoonnx
+PhoneVITS tokenizer for each text as written (`tests/fixtures/phonevits_parity.json`).
+
+| Config | Rows | Identical | Declared difference |
+| :--- | :--- | :--- | :--- |
+| `ignore` | 25 | 24 | 1 |
+| `lower` | 25 | 24 | 1 |
+
+The ids of the `lower` rows are the tokenizer's ids for the text before casing, so the reader reads that text.
 
 Two known differences in a span, both for input that is not written in the table's own symbols: phoonnx
 reads an unknown uppercase letter as its lowercase (`[[BOM]]` as `[[bom]]`), and splits an unknown precomposed
 character with NFD when the table has its parts. `PhonemeVocab` does neither, here or for other phone input,
-and skips the symbol.
+and skips the symbol. `[[BOM]]` is the declared-difference row of both configs: phoonnx gives
+`1, 11, 0, 21, 0, 19, 2`, and the engine gives `1, 2` with three symbols skipped. No row of the set has an
+unknown precomposed character in a span.
+
+The audio of the two runtimes is not compared yet: that needs a baked PhoneVITS checkpoint.
 
 ## Consequences
 
