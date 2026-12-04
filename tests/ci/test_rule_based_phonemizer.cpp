@@ -42,6 +42,11 @@ int main() {
 
     LOOM_CHECK_THROWS(ph->phonemize("a", 2), loom::Error);
 
+    // A donor is data only: the script reads it at index 2, and no caller can select it.
+    LOOM_CHECK(ph->phonemize("#a", 0).ipa == "æ");
+    LOOM_CHECK_THROWS(ph->set_lexicon(2, {{"a", "b"}}), loom::Error);
+    LOOM_CHECK(ph->languages() == std::vector<std::string>({"x", "y"}));
+
     // Hosts go through the Tokenizer, by language code; empty is the first language.
     auto tok = loom::Tokenizer::load(*model);
     LOOM_CHECK(tok != nullptr && tok->has_phonemizer());
@@ -50,6 +55,8 @@ int main() {
     LOOM_CHECK(tok->phonemize("ab", "y").dropped == "ab");
     LOOM_CHECK(tok->encode(tok->phonemize("ba").ipa) == std::vector<int32_t>({1, 4, 3, 2}));
     LOOM_CHECK_THROWS(tok->phonemize("a", "z"), loom::Error);
+    LOOM_CHECK_THROWS(tok->phonemize("a", "d"), loom::Error);
+    LOOM_CHECK_THROWS(tok->set_lexicon("d", {{"a", "b"}}), loom::Error);
     tok->set_lexicon("y", {{"ab", "ɑ"}});
     LOOM_CHECK(tok->phonemize("ab", "y").ipa == "ɑ");
     // A phonemes voice without the keys has a tokenizer and no phonemizer.
@@ -64,6 +71,9 @@ int main() {
     LOOM_CHECK(bad->phonemize("f", 0).ipa == "a");  // the state is still usable after a refusal
     LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_bad_kind.gguf")), loom::LoadError);
     LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_no_entry.gguf")), loom::LoadError);
+    LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_bad_donor.gguf")), loom::LoadError);
+    LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_donor_lang.gguf")), loom::LoadError);
+    LOOM_CHECK_THROWS(loom::RuleBasedPhonemizer::load(*load("rule_phonemizer_donor_twice.gguf")), loom::LoadError);
 
     LOOM_TEST_REPORT_AND_RETURN();
 }
