@@ -63,7 +63,6 @@ they are. A file without the keys below reads exactly as before.
 | `tokenizer.ggml.grapheme.tokens` | str[] | the written characters the voice was trained on, one NFC codepoint each, in id order |
 | `tokenizer.ggml.grapheme.first_id` | int32 | the id of the first entry. The ids are contiguous, and `first_id` is the size of `tokenizer.ggml.tokens` or more |
 | `tokenizer.ggml.grapheme.space_id` | int32 | the id that each whitespace character of the text gives. It is a phone id (the word separator the voice was trained with) |
-| `tokenizer.ggml.grapheme.casing` | str | `"none"` or `"lower"`: the casing the engine applies to the text before the lookup |
 | `loom.text.default_input` | str | `"graphemes"` or `"phonemes"`: what a host's text door does with text when the file allows both. Absent means `"phonemes"` |
 
 The file has no key for the list of input modes. A host derives it from facts: the grapheme table allows
@@ -77,14 +76,19 @@ steps in order:
 
 1. Split the text at `[[` and `]]`. The delimiters are fixed in the engine and have no key. A `[[` with no
    `]]` after it is text.
-2. For each part outside a span: `nfc_normalize`, then the declared casing, then one id for each codepoint.
-   A whitespace codepoint gives `space_id`, and a run of whitespace gives one id for each character. A
-   codepoint that is not in the table is skipped and counted, as `PhonemeVocab` skips an unknown symbol.
+2. For each part outside a span: `nfc_normalize`, then one id for each codepoint. A whitespace codepoint
+   gives `space_id`, and a run of whitespace gives one id for each character. A codepoint that is not in the
+   table is skipped and counted, as `PhonemeVocab` skips an unknown symbol. The case of the text is not
+   changed: `B` is read only when `B` is in the table.
 3. For each span: the phone lookup of `PhonemeVocab` (longest match), with the blank between two symbols when
    `tokenizer.ggml.phoneme.interleave_blank` is true. No blank, BOS or EOS goes around the span, and the span
-   is not normalized or cased. `[[ab]]` gives `a, blank, b`.
+   is not normalized. `[[ab]]` gives `a, blank, b`. A span with no known symbol gives nothing.
 4. Nothing goes between a span and the ids beside it. BOS goes before the whole sequence and EOS after it,
    from `tokenizer.ggml.phoneme.bos_id` and `eos_id`.
+
+The whitespace codepoints are those for which Python's `str.isspace()` is true, because the voice was trained
+with that test: U+0009 to U+000D, U+001C to U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029,
+U+202F, U+205F and U+3000.
 
 The phone assembly keys other than `interleave_blank`, `bos_id` and `eos_id` do not apply to this reading.
 
@@ -105,6 +109,11 @@ The phone assembly keys other than `interleave_blank`, `bos_id` and `eos_id` do 
 * **Diacritization.** A voice trained on diacritized text needs diacritized input, and the engine has no
   diacritizer. The exporter refuses a voice whose config has `inference.add_diacritics: true`. A later ADR can
   declare the requirement when a voice needs it.
+* **Casing.** phoonnx can change the case of the text before training and inference (`text_casing`: Python's
+  `str.lower`, `str.upper` or `str.casefold` on the whole string). `str.lower` is not a map of one codepoint
+  to one codepoint (`İ` gives two, and Greek final sigma depends on its position), and the engine has only
+  such a map. The exporter accepts `text_casing: ignore` and refuses the other values. A later amendment can
+  add a casing key with rules that the engine and phoonnx share.
 
 ### The exporter
 
@@ -114,7 +123,9 @@ keys above. The `loom.text.*` key goes through `TTSVitsExportConfig.contract()`.
 * an id gap or an id clash in either map, and a grapheme id below the last phone id;
 * a grapheme that is not one NFC codepoint;
 * a config with no `" "` in its phone map;
-* a `text_casing` that it cannot map to `"none"` or `"lower"`;
+* a `text_casing` other than `ignore`;
+* `fold_compounds: false` with a phone symbol of more than one codepoint, because the engine's span lookup
+  matches the longest symbol;
 * `inference.add_diacritics: true`;
 * a config that declares a phone framing other than the one its `tokenizer.ggml.phoneme.*` keys state.
 
@@ -126,8 +137,10 @@ Nothing yet. The engine reader is checked against phoonnx on a baked voice: for 
 without spans, `encode_graphemes` gives the ids that the phoonnx PhoneVITS tokenizer gives, and the audio of
 the two runtimes is compared as the VITS export is.
 
-One known difference in a span: phoonnx reads a span one character at a time unless the voice folds compounds,
-and `PhonemeVocab` matches the longest symbol. The two agree for a table whose symbols are one codepoint each.
+Two known differences in a span, both for input that is not written in the table's own symbols: phoonnx
+reads an unknown uppercase letter as its lowercase (`[[BOM]]` as `[[bom]]`), and splits an unknown precomposed
+character with NFD when the table has its parts. `PhonemeVocab` does neither, here or for other phone input,
+and skips the symbol.
 
 ## Consequences
 
