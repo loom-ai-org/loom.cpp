@@ -5,6 +5,7 @@ phonevits_<config>.gguf  the phone table and grapheme table of a real phoonnx Ph
                          (phonevits_parity.json), with that config's reference rows as `test.parity.*`
                          keys: `texts` and, parallel to it, `ids` as comma-separated strings.
                          The `default` file also declares `loom.text.default_input = "graphemes"`.
+phonevits_nfd_<config>.gguf  the same from phonevits_nfd_parity.json, whose phone table holds U+0303.
 phonevits_low_first_id.gguf   `first_id` below the phone table size: refused at load.
 phonevits_bad_space_id.gguf   `space_id` a grapheme id rather than a phone id: refused at load.
 
@@ -18,7 +19,7 @@ import numpy as np
 from gguf import GGUFWriter
 
 TOPOLOGY_JSON = '{"version": 1, "nodes": []}'
-DATA = Path(__file__).with_name("phonevits_parity.json")
+HERE = Path(__file__).parent
 
 
 def _table(id_map):
@@ -59,7 +60,10 @@ def _write(out_path: Path, config, *, first_id=None, space_id=None, default_inpu
 
 def main() -> None:
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".")
-    data = json.loads(DATA.read_text(encoding="utf-8"))
+    data = json.loads((HERE / "phonevits_parity.json").read_text(encoding="utf-8"))
+    nfd = json.loads((HERE / "phonevits_nfd_parity.json").read_text(encoding="utf-8"))
+    _write(out_dir / "phonevits_nfd_default.gguf", nfd["default"])
+    _write(out_dir / "phonevits_nfd_lower.gguf", nfd["lower"])
     _write(out_dir / "phonevits_default.gguf", data["default"], default_input="graphemes")
     _write(out_dir / "phonevits_lower.gguf", data["lower"])
     n_phones = len(data["default"]["phoneme_id_map"])

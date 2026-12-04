@@ -32,8 +32,9 @@ std::string show(const Ids& ids) {
     return out + "]";
 }
 
-// The ADR's declared differences ("Measured"): phoonnx reads an unknown uppercase letter in a span as
-// its lowercase, and the engine skips it as it skips any unknown phone symbol.
+// The ADR's declared differences ("Measured"), by exact text (NFC and NFD spellings differ): phoonnx reads
+// an unknown uppercase letter in a span as its lowercase, and splits an unknown precomposed character in a
+// span with NFD when every part is a phone. The engine skips an unknown symbol in a span.
 struct Declared {
     const char* text;
     Ids engine;
@@ -41,7 +42,11 @@ struct Declared {
     const char* reason;
 };
 const std::vector<Declared> kDeclared = {
-    {"[[BOM]]", {1, 2}, 3, "uppercase fallback inside a span: B, O, M are not phones"},
+    {"[[BOM]]", {1, 2}, 3, "uppercase fallback in a span: B, O, M are not phones"},
+    {"[[b\u00E3o]]", {1, 11, 0, 21, 2}, 1, "NFD split in a span: precomposed a-tilde is not a phone"},
+    {"[[BA\u0303O]]", {1, 29, 2}, 3, "uppercase fallback in a span: B, A, O are not phones"},
+    // phoonnx gives [1, 11, 0, 21, 2], which drops the vowel: a known phoonnx defect, and the row may change.
+    {"[[B\u00C3O]]", {1, 2}, 3, "uppercase fallback in a span, and a known phoonnx defect in the reference"},
 };
 
 // The `default` config's ids, by name.
@@ -59,14 +64,15 @@ int main() {
     };
 
     // Parity: every reference row of both configs.
-    for (const char* file : {"phonevits_default.gguf", "phonevits_lower.gguf"}) {
+    for (const char* file : {"phonevits_default.gguf", "phonevits_lower.gguf", "phonevits_nfd_default.gguf",
+                             "phonevits_nfd_lower.gguf"}) {
         auto model = load(file);
         LOOM_CHECK(model != nullptr);
         const auto tok = loom::Tokenizer::load(*model);
         LOOM_CHECK(tok && tok->has_graphemes());
         const auto texts = model->kv_arr_str("test.parity.texts");
         const auto expected = model->kv_arr_str("test.parity.ids");
-        LOOM_CHECK(texts.size() == 25 && expected.size() == texts.size());
+        LOOM_CHECK(!texts.empty() && expected.size() == texts.size());
         size_t identical = 0, declared = 0;
         for (size_t i = 0; i < texts.size(); ++i) {
             size_t unknown = 0;
@@ -119,6 +125,9 @@ int main() {
     LOOM_CHECK(enc("a[[§ž]]b", 2) == Ids({kBos, kA, kB, kEos}));
     // Adjacent spans: a blank only between two symbols of one span.
     LOOM_CHECK(enc("[[ab]][[b]]", 0) == Ids({kBos, kPhA, kBlank, kPhB, kPhB, kEos}));
+    LOOM_CHECK(enc("[[ab]] [[b]]", 0) == Ids({kBos, kPhA, kBlank, kPhB, kSpace, kPhB, kEos}));
+    // No blank on either side of a grapheme between two spans.
+    LOOM_CHECK(enc("[[a]]b[[b]]", 0) == Ids({kBos, kPhA, kB, kPhB, kEos}));
     // A span is not normalized: NFD `e` + U+0301 reads `e`, then skips the lone accent.
     LOOM_CHECK(enc("[[e\xCC\x81]]", 1) == Ids({kBos, 14, kEos}));
 
