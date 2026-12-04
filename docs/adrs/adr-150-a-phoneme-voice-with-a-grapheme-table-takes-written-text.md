@@ -83,7 +83,7 @@ steps in order:
 3. For each span: the phone lookup of `PhonemeVocab` (longest match), with the blank between two symbols when
    `tokenizer.ggml.phoneme.interleave_blank` is true. No blank, BOS or EOS goes around the span, and the span
    is not normalized. `[[ab]]` gives `a, blank, b`. A span with no known symbol gives nothing.
-4. Nothing goes between a span and the ids beside it. BOS goes before the whole sequence and EOS after it,
+4. Nothing goes between a span and the ids beside it, and nothing goes between two adjacent spans. BOS goes before the whole sequence and EOS after it,
    from `tokenizer.ggml.phoneme.bos_id` and `eos_id`.
 
 The whitespace codepoints are those for which Python's `str.isspace()` is true, because the voice was trained
@@ -133,23 +133,38 @@ keys above. The `loom.text.*` key goes through `TTSVitsExportConfig.contract()`.
 
 ## Measured
 
-`tests/ci/test_grapheme_vocab.cpp` reads 25 texts with and without spans through two pt-PT voice configs
-(`text_casing: ignore` and `lower`, the same phone table). The reference ids are the ids of the phoonnx
-PhoneVITS tokenizer for each text as written (`tests/fixtures/phonevits_parity.json`).
+`tests/ci/test_grapheme_vocab.cpp` reads texts with and without spans through two fixtures of pt-PT voice
+configs. Each fixture has two configs (`text_casing: ignore` and `lower`) with the same phone table. The
+phone table of the second fixture holds U+0303. The reference ids are the ids of the phoonnx PhoneVITS
+tokenizer for each text as written (`tests/fixtures/phonevits_parity.json`,
+`tests/fixtures/phonevits_nfd_parity.json`).
 
-| Config | Rows | Identical | Declared difference |
-| :--- | :--- | :--- | :--- |
-| `ignore` | 25 | 24 | 1 |
-| `lower` | 25 | 24 | 1 |
+| Fixture | Config | Rows | Identical | Declared difference |
+| :--- | :--- | :--- | :--- | :--- |
+| first | `ignore` | 25 | 24 | 1 |
+| first | `lower` | 25 | 24 | 1 |
+| U+0303 phone | `ignore` | 10 | 7 | 3 |
+| U+0303 phone | `lower` | 10 | 7 | 3 |
 
 The ids of the `lower` rows are the tokenizer's ids for the text before casing, so the reader reads that text.
 
-Two known differences in a span, both for input that is not written in the table's own symbols: phoonnx
-reads an unknown uppercase letter as its lowercase (`[[BOM]]` as `[[bom]]`), and splits an unknown precomposed
-character with NFD when the table has its parts. `PhonemeVocab` does neither, here or for other phone input,
-and skips the symbol. `[[BOM]]` is the declared-difference row of both configs: phoonnx gives
-`1, 11, 0, 21, 0, 19, 2`, and the engine gives `1, 2` with three symbols skipped. No row of the set has an
-unknown precomposed character in a span.
+Two known differences in a span, both for input that is not written in the table's own symbols:
+
+* phoonnx reads an unknown uppercase letter as its lowercase (`[[BOM]]` as `[[bom]]`).
+* phoonnx splits an unknown precomposed character with NFD only when every codepoint of the NFD form is in
+  the phone table. Otherwise it drops the character.
+
+`PhonemeVocab` does neither, here or for other phone input, and skips the symbol. The declared rows:
+
+| Text | phoonnx | Engine |
+| :--- | :--- | :--- |
+| `[[BOM]]` | `1, 11, 0, 21, 0, 19, 2` | `1, 2` |
+| `[[bão]]`, `ã` precomposed | `1, 11, 0, 10, 0, 29, 0, 21, 2` | `1, 11, 0, 21, 2` |
+| `[[BÃO]]`, `Ã` decomposed | `1, 11, 0, 10, 0, 29, 0, 21, 2` | `1, 29, 2` |
+| `[[BÃO]]`, `Ã` precomposed | `1, 11, 0, 21, 2` | `1, 2` |
+
+The decomposed `[[bão]]` gives the phoonnx ids by plain lookup, because a span is not normalized. The
+phoonnx ids for the precomposed `[[BÃO]]` drop the vowel, which is a phoonnx defect.
 
 The audio of the two runtimes is not compared yet: that needs a baked PhoneVITS checkpoint.
 
