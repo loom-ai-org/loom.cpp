@@ -94,6 +94,24 @@ std::string ModelContract::interface_name() const {
     return interface_side(input_kind) + "2" + interface_side(output_kind);
 }
 
+std::vector<std::string> ModelContract::interfaces() const {
+    std::vector<std::string> out;
+    const std::string own = interface_name();
+    if (own.empty()) return out;
+    out.push_back(own);
+    const bool has_embed = std::find(entry_points.begin(), entry_points.end(), "embed") != entry_points.end();
+    if (has_embed && embedding_dim != 0 && output_kind != modality::EMBEDDINGS &&
+        interface_side(input_kind) == "text") {
+        out.push_back("text2embeddings");
+    }
+    return out;
+}
+
+bool ModelContract::answers(const std::string& interface) const {
+    const std::vector<std::string> all = interfaces();
+    return std::find(all.begin(), all.end(), interface) != all.end();
+}
+
 namespace audio {
 
 int32_t AsrDecodeTable::language(const std::string& name) const {

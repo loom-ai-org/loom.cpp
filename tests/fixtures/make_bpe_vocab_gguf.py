@@ -44,6 +44,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("out_path", nargs="?", default="bpe_vocab_test.gguf")
     parser.add_argument("--pre", default="qwen2")
+    parser.add_argument("--mask", action="store_true",
+                        help="add a [MASK] that swallows the whitespace before it, a [SEP], and an added "
+                             "token that is two spaces, framed [BOS] text [SEP] (ModernBERT's shape)")
     args = parser.parse_args()
     out_path = Path(args.out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,6 +67,8 @@ def main() -> None:
     extra_tokens = ["ll", "he", "hell", "hello", "12"]
 
     tokens = base_tokens + extra_tokens
+    if args.mask:
+        tokens += ["[MASK]", "[SEP]", "  "]
 
     w = GGUFWriter(str(out_path), "loom-bpe-vocab-fixture")
     w.add_string("loom.architecture", "bpe_vocab_test")
@@ -72,6 +77,12 @@ def main() -> None:
     w.add_tokenizer_model("gpt2")
     w.add_tokenizer_pre(args.pre)
     w.add_token_list(tokens)
+    if args.mask:
+        w.add_token_types([1] * (len(tokens) - 3) + [3, 3, 4])  # CONTROL, CONTROL, USER_DEFINED
+        w.add_array("tokenizer.ggml.lstrip_token_ids", [len(tokens) - 3])
+        w.add_sep_token_id(len(tokens) - 2)
+        w.add_add_bos_token(True)
+        w.add_bool("tokenizer.ggml.add_sep_token", True)
     w.add_token_merges(merges)
     w.add_bos_token_id(0)
     w.add_eos_token_id(1)

@@ -25,6 +25,7 @@ extern "C" {
 #include <cmath>
 #include <limits>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <random>
 
@@ -1866,6 +1867,51 @@ int LoomLuaBridge::l_argmax_row_range(lua_State* L) {
     }
 }
 
+// `loom.top_k_row(module, row, k [, generation])` -> the `k` highest-scoring ids of one row of `module`'s
+// retained first output with their softmax probabilities, as one flat array `{id, p, id, p, ...}`, best
+// first. Fewer than `k` classes return them all.
+//
+// What a masked LM's answer is (ADR-151): several candidates and how sure the model is of each, where
+// `argmax_row` is one and `sample_row` a draw. The softmax is over the WHOLE row, and the row (50368 wide
+// for ModernBERT) does not cross into Lua. Ties go to the lower id, as `argmax_row`'s do.
+int LoomLuaBridge::l_top_k_row(lua_State* L) {
+    try {
+        auto* self = bridge_from_upvalue(L);
+        const std::string module_name = luaL_checkstring(L, 1);
+        const auto requested_row = static_cast<int64_t>(luaL_checknumber(L, 2));
+        const auto k = static_cast<int64_t>(luaL_checknumber(L, 3));
+        if (k < 1) throw Error("k is " + std::to_string(k) + "; it is a count of candidates");
+        OutputStore& store = retained_store(self, module_name);
+        if (!lua_isnoneornil(L, 4)) {
+            store.check_generation(static_cast<uint64_t>(std::llround(luaL_checknumber(L, 4))), module_name);
+        }
+        int64_t lo = 0, hi = -1; // the whole row
+        const std::vector<float> row = read_row_window(store.get(0), requested_row, "loom.top_k_row", lo, hi);
+        const size_t n = std::min(static_cast<size_t>(k), row.size());
+        std::vector<int32_t> order(row.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(n), order.end(),
+                          [&row](int32_t a, int32_t b) {
+                              return row[static_cast<size_t>(a)] != row[static_cast<size_t>(b)]
+                                         ? row[static_cast<size_t>(a)] > row[static_cast<size_t>(b)]
+                                         : a < b;
+                          });
+        const double top = row[static_cast<size_t>(order[0])];
+        double total = 0.0;
+        for (float x : row) total += std::exp(static_cast<double>(x) - top);
+        std::vector<double> out;
+        out.reserve(2 * n);
+        for (size_t i = 0; i < n; ++i) {
+            out.push_back(order[i]);
+            out.push_back(std::exp(static_cast<double>(row[static_cast<size_t>(order[i])]) - top) / total);
+        }
+        push_number_array(L, out);
+        return 1;
+    } catch (const std::exception& e) {
+        return luaL_error(L, "loom.top_k_row: %s", e.what());
+    }
+}
+
 // `loom.sample_row(module, row, options)` -> one token id drawn from `module`'s retained first output.
 //
 // `options` is `{temperature =, top_k =, top_p =, generation =}`, every entry optional. The defaults
@@ -2684,6 +2730,7 @@ LoomLuaBridge::LoomLuaBridge(Backends backends) : L_(luaL_newstate()), backends_
         {"argmax_row", &LoomLuaBridge::l_argmax_row},
         {"argmax_row_range", &LoomLuaBridge::l_argmax_row_range},
         {"argmax_rows", &LoomLuaBridge::l_argmax_rows},
+        {"top_k_row", &LoomLuaBridge::l_top_k_row},
         {"sample_row", &LoomLuaBridge::l_sample_row},     {"seed_rng", &LoomLuaBridge::l_seed_rng},
         {"tokenize", &LoomLuaBridge::l_tokenize},         {"detokenize", &LoomLuaBridge::l_detokenize},
         {"gaussian_array", &LoomLuaBridge::l_gaussian_array},

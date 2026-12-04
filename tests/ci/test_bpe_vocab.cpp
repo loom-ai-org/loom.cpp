@@ -138,6 +138,37 @@ int main() {
         }
     }
 
+    // --- A masked LM's vocabulary: an `lstrip` [MASK], an added token that is two spaces, [BOS] .. [SEP] ---
+    // The expectations are HF's on ModernBERT's own tokenizer, at this fixture's ids (261, 262, 263).
+    {
+        const std::string path = std::string(LOOM_TEST_FIXTURE_DIR) + "/bpe_vocab_mask_test.gguf";
+        auto mask_model = loom::GgufModel::load(path, backend.get());
+        auto mask_vocab = loom::BpeVocab::load(*mask_model);
+        LOOM_CHECK(mask_vocab != nullptr);
+        constexpr int32_t kBos = 0, kMask = 261, kSep = 262, kTwoSpaces = 263;
+        auto check = [&](const std::string& text, std::vector<int32_t> inner) {
+            inner.insert(inner.begin(), kBos);
+            inner.push_back(kSep);
+            const auto ids = mask_vocab->encode(text);
+            if (ids != inner) {
+                std::fprintf(stderr, "encode(\"%s\") gave", text.c_str());
+                for (int32_t id : ids) std::fprintf(stderr, " %d", id);
+                std::fprintf(stderr, "\n");
+            }
+            LOOM_CHECK(ids == inner);
+        };
+        check("a[MASK]b", {97, kMask, 98});
+        check("a [MASK].", {97, kMask, 46});          // the space goes with the mask
+        check("a  [MASK] b", {97, kMask, 32, 98});    // ... both of them, before they can be a token
+        check("a \t\n[MASK]", {97, kMask});
+        check("a\xC2\xA0[MASK]", {97, kMask});        // U+00A0 is whitespace too
+        check("[MASK] [MASK]", {kMask, kMask});
+        check("  [MASK]", {kMask});
+        check("a  b", {97, kTwoSpaces, 98});          // no mask after them, so they are the token they were
+        check("a [SEP]", {97, 32, kSep});             // [SEP] does not strip
+        check("a  ", {97, kTwoSpaces});               // whitespace to the end of the text
+    }
+
     // `loom.tokenize` / `loom.detokenize` (ADR-121): a driver reaches the vocabulary of the file whose
     // modules its bridge runs, and gets exactly what the vocabulary itself gives -- the bytes of an
     // incomplete character included, which is how a driver sees where a cut landed.

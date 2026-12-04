@@ -49,6 +49,7 @@ inline constexpr const char* AUDIO_CODEC = "audio-codec";
 inline constexpr const char* TOKEN_CLASSIFICATION = "token-classification";
 inline constexpr const char* AUDIO_CLASSIFICATION = "audio-classification";
 inline constexpr const char* AUDIO_EMBEDDING = "audio-embedding";
+inline constexpr const char* FILL_MASK = "fill-mask";
 } // namespace task_names
 
 // How many answers a `class` or `embeddings` output gives -- `loom.output.granularity` (ADR-062).
@@ -61,6 +62,9 @@ namespace granularity {
 inline constexpr const char* TOKEN = "token";
 inline constexpr const char* FRAME = "frame";
 inline constexpr const char* CLIP = "clip";
+// One answer per [MASK] in the text: a masked language model, whose classes are its own vocabulary
+// (ADR-151). `loom.labels` is absent; the ids are token ids.
+inline constexpr const char* MASK = "mask";
 } // namespace granularity
 
 // The modality names `loom.input.kind` / `loom.output.kind` take. Same reasoning: strings, open set.
@@ -144,7 +148,7 @@ struct ModelContract {
     // Empty when the stream answers what `infer` does.
     std::vector<std::string> stream_labels;
 
-    // `loom.output.granularity`: `token`, `frame` or `clip` (see `granularity` above). A `class` output
+    // `loom.output.granularity`: `token`, `frame`, `clip` or `mask` (see `granularity` above). A `class` output
     // that declares none is `token`, because every such file is family 12's and predates the key; any
     // other output that declares none leaves this empty.
     std::string output_granularity;
@@ -171,6 +175,13 @@ struct ModelContract {
     // modality here (both are "text" in), because they are how you SUPPLY text to a model that cannot
     // encode it, not a different contract.
     std::string interface_name() const;
+
+    // Every interface this file answers: the pair above, then any its driver has a second entry point for.
+    // There is one such today (ADR-151): a text model that lists `embed` in `loom.entry_points` and
+    // declares the width of the rows it returns (`loom.output.embedding_dim`) also answers
+    // `text2embeddings`, one row per token. Empty for a file that declares no pair.
+    std::vector<std::string> interfaces() const;
+    bool answers(const std::string& interface) const;
 };
 
 // Forward-declared at `loom` scope rather than inside `loom::audio` below, where `class BpeVocab*` in a

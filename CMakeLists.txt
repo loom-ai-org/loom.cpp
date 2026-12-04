@@ -50,6 +50,7 @@ add_library(loom_engine
     src/core/asr_long_form.cpp
     src/core/text_generate.cpp
     src/core/text_classify.cpp
+    src/core/text_fill_mask.cpp
     src/core/audio_classify.cpp
     src/core/generation.cpp
     src/core/bilstm_stepper.cpp

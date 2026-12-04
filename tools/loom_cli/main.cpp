@@ -50,6 +50,7 @@ void print_usage(const char* argv0) {
                   "       %s --model <text-to-codes.gguf> --prompt \"<text>\" --codec <codec.gguf> "
                   "--out out.wav\n"
                   "       %s --model <audio-classifier-or-embedder.gguf> --wav <clip.wav> [--stream MS]\n"
+                  "       %s --model <masked-lm.gguf> --prompt \"... [MASK] ...\" [--top-k N | --task embeddings]\n"
                   "\n"
                   "  --chat                        wrap --prompt in the model's own chat template\n"
                   "  --system <text>               a system turn ahead of it (implies --chat)\n"
@@ -82,7 +83,7 @@ void print_usage(const char* argv0) {
                   "  $LOOM_PROFILE_NODES=1         ... and a second table keyed on the NODE name, which\n"
                   "                                is the only thing that says which graph a bucket is in\n"
                   "                                (profile with ONE thread; see include/loom/core/profile.h)\n",
-                  argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
+                  argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0, argv0);
 }
 
 // What ran where, after a device run. The number that matters is the split count: each split is a point
@@ -1091,6 +1092,43 @@ int main(int argc, char** argv) {
                 std::printf("  %-16s %s\n", wp_vocab->decode({entry.token}).c_str(),
                             entry.label.empty() ? std::to_string(entry.label_id).c_str()
                                                 : entry.label.c_str());
+            }
+            print_device_report(session.bridge());
+            return 0;
+        }
+
+        // A masked language model (ADR-151): the likeliest tokens per [MASK], or the encoder's rows.
+        if (contract.task == loom::task_names::FILL_MASK) {
+            std::printf("  task: %s (%s), embeddings %u wide\n", contract.task.c_str(),
+                        contract.interface_name().c_str(), contract.embedding_dim);
+            if (!has_prompt) {
+                std::printf("  pass --prompt \"The capital of France is [MASK].\" to fill it (--top-k N "
+                            "candidates), or --task embeddings with any text\n");
+                return 0;
+            }
+            const auto vocab = loom::Tokenizer::load(*model);
+            const std::vector<int32_t> ids = vocab->encode(prompt_text);
+            loom::Session session(*model, backends);
+            if (task_name == "embeddings") {
+                const auto rows = loom::text::embed(session.bridge(), *model, ids);
+                std::printf("  embeddings: %u tokens x %u\n", rows.n_rows, rows.dim);
+                for (uint32_t r = 0; r < rows.n_rows; ++r) {
+                    double sum = 0.0;
+                    for (uint32_t k = 0; k < rows.dim; ++k) {
+                        const double x = rows.values[static_cast<size_t>(r) * rows.dim + k];
+                        sum += x * x;
+                    }
+                    std::printf("  %-16s L2 norm %.6f\n", vocab->decode({ids[r]}).c_str(), std::sqrt(sum));
+                }
+            } else {
+                const uint32_t top_k = gen_opts.top_k && *gen_opts.top_k > 0
+                                           ? static_cast<uint32_t>(*gen_opts.top_k) : 5u;
+                for (const auto& fill : loom::text::fill_mask(session.bridge(), *model, ids, top_k)) {
+                    std::printf("  token %zu:\n", fill.position);
+                    for (const auto& c : fill.candidates) {
+                        std::printf("    %-20s %.4f\n", vocab->decode({c.token}).c_str(), c.probability);
+                    }
+                }
             }
             print_device_report(session.bridge());
             return 0;

@@ -572,6 +572,11 @@ std::unique_ptr<BpeVocab> BpeVocab::load_bpe(const GgufModel& model) {
         }
     }
 
+    // Added tokens that swallow the whitespace before them (HF's `lstrip`), ids into the list above.
+    if (model.has_kv("tokenizer.ggml.lstrip_token_ids")) {
+        for (int32_t id : model.kv_arr_i32("tokenizer.ggml.lstrip_token_ids")) vocab->lstrip_ids_.insert(id);
+    }
+
     vocab->bos_id_ = model.kv_i32("tokenizer.ggml.bos_token_id", -1);
     vocab->eos_id_ = model.kv_i32("tokenizer.ggml.eos_token_id", -1);
     vocab->sep_id_ = model.kv_i32("tokenizer.ggml.seperator_token_id", -1); // llama.cpp's own (misspelled) KV name, kept verbatim
@@ -706,6 +711,24 @@ int32_t BpeVocab::added_token_at(const std::string& text, size_t pos, size_t* le
     return -1;
 }
 
+int32_t BpeVocab::lstrip_token_at(const std::string& text, size_t pos, size_t* len) const {
+    if (lstrip_ids_.empty()) return -1;
+    size_t end = pos;
+    while (end < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[end]);
+        const size_t width = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        const std::vector<char32_t> cp = utf8_decode(text.substr(end, width));
+        if (cp.size() != 1 || !is_ws(cp[0])) break;
+        end += width;
+    }
+    if (end == pos || end >= text.size()) return -1;
+    size_t token_len = 0;
+    const int32_t id = added_token_at(text, end, &token_len);
+    if (id < 0 || lstrip_ids_.count(id) == 0) return -1;
+    *len = end - pos + token_len;
+    return id;
+}
+
 bool BpeVocab::is_control(int32_t id) const {
     if (id < 0 || static_cast<size_t>(id) >= token_type_.size()) return false;
     return token_type_[static_cast<size_t>(id)] == kTokenTypeControl;
@@ -729,7 +752,11 @@ std::vector<int32_t> BpeVocab::encode(const std::string& text) const {
     size_t segment_begin = 0;
     for (size_t i = 0; i < text.size();) {
         size_t match_len = 0;
-        const int32_t added = added_token_at(text, i, &match_len);
+        // An `lstrip` token first, taken from the start of the whitespace it swallows. It has to be asked
+        // before the plain match: ModernBERT's vocabulary also has added tokens that ARE runs of spaces,
+        // and "is  [MASK]" is one [MASK], not a two-space token and then a [MASK].
+        int32_t added = lstrip_token_at(text, i, &match_len);
+        if (added < 0) added = added_token_at(text, i, &match_len);
         if (added < 0) {
             ++i;
             continue;

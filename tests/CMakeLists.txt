@@ -105,6 +105,13 @@ add_test(NAME test_text_classify COMMAND test_text_classify)
 set_tests_properties(test_text_classify PROPERTIES LABELS ci)
 set_tests_properties(test_text_classify PROPERTIES FIXTURES_REQUIRED contract_gguf_fixture)
 
+add_executable(test_text_fill_mask ci/test_text_fill_mask.cpp)
+target_link_libraries(test_text_fill_mask PRIVATE loom::engine)
+target_compile_definitions(test_text_fill_mask PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
+add_test(NAME test_text_fill_mask COMMAND test_text_fill_mask)
+set_tests_properties(test_text_fill_mask PROPERTIES LABELS ci)
+set_tests_properties(test_text_fill_mask PROPERTIES FIXTURES_REQUIRED contract_gguf_fixture)
+
 add_executable(test_asr_long_form ci/test_asr_long_form.cpp)
 target_link_libraries(test_asr_long_form PRIVATE loom::engine)
 target_compile_definitions(test_asr_long_form PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
@@ -956,13 +963,21 @@ add_test(
 set_tests_properties(gen_bpe_vocab_poro_gguf_fixture PROPERTIES LABELS ci)
 set_tests_properties(gen_bpe_vocab_poro_gguf_fixture PROPERTIES FIXTURES_SETUP bpe_vocab_poro_gguf_fixture)
 
+add_test(
+    NAME gen_bpe_vocab_mask_gguf_fixture
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_bpe_vocab_gguf.py
+            ${LOOM_FIXTURE_DIR}/bpe_vocab_mask_test.gguf --pre gpt-2 --mask
+)
+set_tests_properties(gen_bpe_vocab_mask_gguf_fixture PROPERTIES LABELS ci)
+set_tests_properties(gen_bpe_vocab_mask_gguf_fixture PROPERTIES FIXTURES_SETUP bpe_vocab_mask_gguf_fixture)
+
 add_executable(test_bpe_vocab ci/test_bpe_vocab.cpp)
 target_link_libraries(test_bpe_vocab PRIVATE loom::engine)
 target_compile_definitions(test_bpe_vocab PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
 add_test(NAME test_bpe_vocab COMMAND test_bpe_vocab)
 set_tests_properties(test_bpe_vocab PROPERTIES LABELS ci)
 set_tests_properties(test_bpe_vocab PROPERTIES
-    FIXTURES_REQUIRED "bpe_vocab_gguf_fixture;bpe_vocab_gpt2_gguf_fixture;bpe_vocab_poro_gguf_fixture")
+    FIXTURES_REQUIRED "bpe_vocab_gguf_fixture;bpe_vocab_gpt2_gguf_fixture;bpe_vocab_poro_gguf_fixture;bpe_vocab_mask_gguf_fixture")
 
 # --- Tekken (Mistral's tiktoken vocabulary, Voxtral-4B-TTS): the `tekken` BpeVocab shape against a
 #     hand-traced fixture -- case-change splits, rank merges with no merge list, no NFC, no marker split ---
