@@ -1,7 +1,7 @@
 ---
 type: index
 category: backlog
-last_updated: 2026-12-02
+last_updated: 2026-12-04
 ---
 
 # Active Ledger — Open Work Across All Three Repos
@@ -149,6 +149,15 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Models
 
+* [ ] **Ettin: publish the 18 models** (built 2026-12-04, F32, MIT, one repo each; cards in `build_model_cards.py`).
+  The six decoders run on the released 1.0.0. The twelve encoders need the release with `loom.top_k_row`: the cards'
+  floor says `1.1.0`, so check it against what that release is called. 1.67B parameters per group, 20 GB of F32 in all.
+  *Context: [Epic-03](../epics/epic-03-model-coverage.md#the-ettin-suite-modernbert-as-encoder-and-decoder),
+  [ADR-151](../adrs/adr-151-a-masked-language-model-answers-two-interfaces.md)*
+* [ ] **ModernBERT's local layers compute the whole score matrix.** Two thirds of the layers attend within 64 tokens
+  of each side, and the engine masks a `T x T` matrix for them. ADR-085's band is causal only; a two-sided one would
+  make those layers linear in the text length. Matters past a few hundred tokens.
+  *Context: [ADR-085](../adrs/adr-085-a-windowed-attention-computes-only-its-band.md)*
 * [ ] **pyannote segmentation: republish with its projected BiLSTMs (ADR-144)** -- built, measured and gated 2026-11-27 (loom-exporter `feat/pyannote-projected`): `infer` 1.41-1.63x, the diart stream 5.7x -> 8.3x real time, stream gate 3158/3158, card gate green. Runs on 1.0.0, so the card floor stays. Needs the user's go to publish. *Context: [ADR-144](../adrs/adr-144-a-bilstm-stack-swept-a-layer-at-a-time-projects-every-layer.md)*
 * [ ] **OmniVoice: publish after 1.0.0, then a GPU run and the rest of its door** (built 2026-11-17, F32,
   CC-BY-NC weights). Its export needs exporter + engine changes from `feat/omnivoice` (dense ATTENTION,

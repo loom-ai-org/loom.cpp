@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace loom {
@@ -145,6 +146,10 @@ private:
     // does; `len` receives that spelling's byte length on a match.
     int32_t added_token_at(const std::string& text, size_t pos, size_t* len) const;
 
+    // The id of an `lstrip` added token preceded by whitespace that starts at `pos`, or -1; `*len` covers
+    // the whitespace and the token. ModernBERT's [MASK] is one: "is [MASK]." is `is`, `[MASK]`, `.`.
+    int32_t lstrip_token_at(const std::string& text, size_t pos, size_t* len) const;
+
     std::vector<std::string> tokens_;
     std::unordered_map<std::string, int32_t> token_to_id_;
     // The ADDED tokens -- what HF's `AddedVocabulary` splits the raw input on before the normalizer and
@@ -162,6 +167,7 @@ private:
     // literal "<0x41>" in someone's text is not a request for byte 0x41.
     std::unordered_map<std::string, int32_t> added_to_id_;
     size_t max_added_len_ = 0;
+    std::unordered_set<int32_t> lstrip_ids_;
     // Which byte values any added token can START with, so the scan skips the overwhelming majority of
     // positions with one array read instead of `max_added_len_` hash lookups. Gemma 3's added set is
     // 6415 entries and its first bytes are '<', '[', '\n', '\t' and U+2581's lead byte -- prose touches

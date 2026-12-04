@@ -254,6 +254,9 @@ every CONTROL and USER_DEFINED entry, longest match first, on the raw bytes.
 * **All added tokens, not just the special ones.** Gemma 3 declares 6408 non-special ones — the
   whitespace runs — and HF splits on those too, so a pre-pass that only knew about markers would have
   disagreed with the reference tokenizer on ordinary prose rather than only on chat.
+* **An added token can swallow the whitespace before it** (`tokenizer.ggml.lstrip_token_ids`, ModernBERT's `[MASK]`,
+  [ADR-151](../adrs/adr-151-a-masked-language-model-answers-two-interfaces.md)). It is matched from the start of the
+  whitespace, before the plain match, because that vocabulary also has added tokens that are runs of spaces.
 * **BYTE entries are excluded.** `<0xNN>` exists to be reached by fallback; treating it as splittable
   would turn someone's literal text `"<0x41>"` into byte 0x41.
 * **A file with no `token_type` behaves exactly as it did**, which is what keeps every pre-P4.23 GGUF

@@ -414,6 +414,47 @@ def write_pooled_classifier(path: Path) -> None:
     _finish(w)
 
 
+# A masked language model's doors (ADR-151). The driver answers from the ids alone -- `top_k` (id,
+# probability) pairs per mask, and a row per token -- so what is under test is which tokens count as masks
+# and how the flat answer is cut. MASK_ID 103 is the file's declared id, not a spelling.
+FILL_MASK_DRIVER = """
+function infer(inputs)
+    local out = {}
+    for i = 1, #inputs.tokens do
+        if inputs.tokens[i] == 103 then
+            for c = 1, inputs.top_k do
+                out[#out + 1] = 1000 * i + c
+                out[#out + 1] = 1 / (c + 1)
+            end
+        end
+    end
+    return out
+end
+
+function embed(inputs)
+    local out = {}
+    for i = 1, #inputs.tokens do
+        for d = 1, 3 do out[#out + 1] = inputs.tokens[i] + d / 4 end
+    end
+    return out
+end
+"""
+
+
+def write_masked_lm(path: Path, *, mask_id: bool = True, embed: bool = True) -> None:
+    w = _base(path, "masked_lm_test")
+    w.add_string("loom.task", "fill-mask")
+    w.add_string("loom.input.kind", "text")
+    w.add_string("loom.output.kind", "class")
+    w.add_string("loom.output.granularity", "mask")
+    w.add_array("loom.entry_points", ["infer", "embed"] if embed else ["infer"])
+    w.add_int32("loom.output.embedding_dim", 3)
+    if mask_id:
+        w.add_uint32("tokenizer.ggml.mask_token_id", 103)
+    w.add_string("model.driver_script", FILL_MASK_DRIVER)
+    _finish(w)
+
+
 # Family 13's doors (ADR-062): `loom::audio::classify` and `loom::audio::embed`. The drivers answer from
 # the SAMPLE COUNT alone, so the fixtures need no graph: what is under test is how a flat answer is cut
 # into rows by the declared contract, and that cut is metadata plus arithmetic.
@@ -563,6 +604,9 @@ def main() -> None:
     write_classifier(out_dir / "classify_driver.gguf")
     write_spm_classifier(out_dir / "classify_driver_spm.gguf")
     write_pooled_classifier(out_dir / "pooled_classifier.gguf")
+    write_masked_lm(out_dir / "masked_lm.gguf")
+    write_masked_lm(out_dir / "masked_lm_no_mask_id.gguf", mask_id=False)
+    write_masked_lm(out_dir / "masked_lm_no_embed.gguf", embed=False)
     write_audio_classifiers(out_dir)
 
 

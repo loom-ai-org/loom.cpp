@@ -347,6 +347,9 @@ private:
     // (BACKLOG.md P4.0.17). Collapsing blanks/duplicates is deliberately NOT here -- that is the model
     // family's own convention and belongs in its driver.
     static int l_argmax_rows(lua_State* L);
+    // `loom.top_k_row(module, row, k [, generation])` -> `{id, probability, ...}`, best first: one row's
+    // `k` likeliest classes with the whole row's softmax behind them (ADR-151).
+    static int l_top_k_row(lua_State* L);
     // `loom.argmax_row(flat, n_vocab, row)` or `loom.argmax_row(module, row [, generation])` -- one
     // operation in two spellings, the second reading a retained output by module name instead of a
     // marshalled array. See the definition for why this is an overload rather than a new binding.

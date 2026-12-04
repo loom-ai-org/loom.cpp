@@ -2,7 +2,7 @@
 type: epic
 status: active
 domain: model-coverage
-last_updated: 2026-11-18
+last_updated: 2026-12-04
 ---
 
 # Epic-03: Model Coverage
@@ -38,7 +38,8 @@ task; that is the rule these two are instances of, not an omission in either cas
 
 | domain | models | template |
 |---|---|---|
-| **Language** | Qwen3-0.6B-Base, LFM2-350M (monolithic *and* modular), SmolLM2-360M-Instruct, Gemma-3-270M-it | `causal_lm_export.py` |
+| **Language** | Qwen3-0.6B-Base, LFM2-350M (monolithic *and* modular), SmolLM2-360M-Instruct, Gemma-3-270M-it, Ettin decoders (six sizes, 17M to 1B) | `causal_lm_export.py` |
+| **Masked language model** | Ettin encoders and encoders from decoders (ModernBERT, six sizes each, 17M to 1B): fill-mask and embeddings from one file ([ADR-151](../adrs/adr-151-a-masked-language-model-answers-two-interfaces.md)) | `masked_lm_export.py` |
 | **ASR — NeMo encoders** | Conformer-CTC-small, Parakeet-TDT-0.6B, Parakeet-RNNT-0.6B, GigaAM v3, Nemotron 3.5 ASR Streaming 0.6B (language-prompted, 40 locales), Nemotron-Labs-Unified-ASR 0.6B (offline mode of the unified offline/streaming FastConformer RNN-T, 25 European languages, language prompt folded into an embedding row; NeMo 3.0) | `nemo_asr_export.py`, `transducer_export.py`, `nemotron_asr_export.py`, `nemotron_unified_export.py` |
 | **ASR — Zipformer** | Zipformer small, Zipformer small streaming (upstream's chunk loop in the driver, [ADR-097](../adrs/adr-097-a-streaming-checkpoint-runs-its-chunk-loop-behind-the-one-pass-door.md)) | `zipformer_export.py`, `zipformer_streaming_export.py` |
 | **ASR — CNN + transformer + CTC** | any HF `*ForCTC` (HuBERT, data2vec-audio, wav2vec 2.0) | `ctc_asr_export.py` |
@@ -158,6 +159,51 @@ framing is per-TOKENIZER, not per-task.
 Verified the same way as the first two, over 70 tokens: max |Δ| **4.196e-05**, cosine 0.999999973,
 70/70 argmax, sabotage arm 17.49. The larger delta than BERT's is the model — 24 layers at width 1024
 against 12 at 768.
+
+### The Ettin suite: ModernBERT as encoder and decoder
+
+The user's pick, 2026-12-04. jhu-clsp trained ModernBERT's architecture as an encoder and as a decoder on the same
+data, in six sizes from 17M to 1B parameters, and then retrained each decoder as an encoder (`enc-from-dec`). That is
+18 checkpoints with one tokenizer and two graphs. MIT. Upstream's fourth group (`dec-from-enc`) is the decoders'
+architecture and was not asked for.
+
+**The decoders go through the generic causal-LM path**, and needed two corrections there. Both were silent:
+
+* **The local attention window was lost.** `config.json` says `local_attention: 128` and transformers' config class
+  derives `sliding_window = 64` from it. `_attention_windows` read the raw file, found no window, and exported every
+  local layer as full attention. Over the first 64 positions that file matches transformers to 5e-5, and past them it
+  picked another token at 90 of 176. The exporter now reads the config as transformers loaded it. No other causal LM
+  here resolves differently.
+* **The pretokenizer fell back to `qwen2`.** The tokenizer is ModernBERT's without the closing `[SEP]`, and the hash
+  that identifies it covers the framing ids.
+
+**The encoders are a new family, `masked_lm_export.py`**: an `encoder` graph and an `mlm_head` graph, two interfaces
+([ADR-151](../adrs/adr-151-a-masked-language-model-answers-two-interfaces.md)), and dense `ATTENTION` nodes over an
+in-graph mask. The band is built from `position_ids`, because the library's is built from the traced length.
+
+**The encoders from decoders predict a masked word one row early.** Upstream's retraining kept the decoder's offset.
+The exporter measures it and the driver reads the right row (ADR-151, decision 6). transformers' fill-mask pipeline
+does not, and answers "." for "The capital of France is `[MASK]`."
+
+Against transformers 4.57.6 in float32, on real text (the encoders at 12, 64, 65, 66, 130 and 400 tokens; the
+decoders on 240 tokens, one at a time through the cache and after a 100-token prefill), every argmax is equal:
+
+| Size | F32 file | Encoder | Encoder from decoder | Decoder |
+|---|---|---|---|---|
+| 17m | 69 MB | 3.3e-5 | 8.6e-5 | 5.3e-5 |
+| 32m | 130 MB | 2.3e-4 | 1.2e-4 | 7.2e-5 |
+| 68m | 276 MB | 6.0e-4 | 1.4e-4 | 3.7e-5 |
+| 150m | 601 MB | 5.3e-4 | 1.8e-4 | 1.8e-4 |
+| 400m | 1.59 GB | 2.9e-4 | 1.8e-3 | 1.0e-4 |
+| 1b | 4.13 GB | 6.7e-5 | 1.6e-4 | 3.5e-5 |
+
+The numbers are the largest logit difference over every length and row; the largest logits are 24 to 63. The two
+largest are rounding at one token each, checked on the hidden states against the same weights in float64:
+`enc-from-dec-400m` at 400 tokens is off by 7.7e-4 in loom and 1.3e-3 in transformers' float32, and `encoder-68m` at
+65 tokens by 1.2e-3 in loom and 4.7e-3 in transformers.
+
+The tokenizer agrees with transformers on 6400 texts, half of them built from markers, whitespace and Unicode edge
+cases. `tests/gate/test_e2e_ettin.cpp` holds one 17M file of each group to transformers' numbers on 200-token prompts.
 
 ### Family 11, and the bug that had no symptom
 
@@ -2002,7 +2048,7 @@ from.
 
 | | |
 |---|---|
-| Decisions | [ADR-004](../adrs/adr-004-mil-as-the-single-export-path.md), [ADR-005](../adrs/adr-005-export-config-and-task-registry.md), [ADR-013](../adrs/adr-013-one-door-per-task.md), [ADR-019](../adrs/adr-019-family-12-needs-no-attention-mask.md), [ADR-027](../adrs/adr-027-the-protobuf-owns-pieces-the-fast-tokenizer-owns-ids.md), [ADR-028](../adrs/adr-028-the-relative-attention-bias-is-a-mask.md), [ADR-033](../adrs/adr-033-a-decode-only-table-is-still-a-vocabulary-family.md), [ADR-035](../adrs/adr-035-a-shared-role-is-not-a-shared-table.md), [ADR-039](../adrs/adr-039-a-phase-boundary-is-a-process-boundary.md), [ADR-040](../adrs/adr-040-guidance-belongs-to-the-evaluation-not-the-integrator.md), [ADR-041](../adrs/adr-041-a-text-front-ends-rules-ship-as-data.md), [ADR-043](../adrs/adr-043-a-voice-that-is-attention-state-is-seeded-not-run.md), [ADR-044](../adrs/adr-044-a-front-end-that-chunks-returns-its-chunks-in-the-ids.md), [ADR-045](../adrs/adr-045-a-voice-is-a-file-of-driver-inputs-stamped-with-its-weights.md), [ADR-046](../adrs/adr-046-a-guidance-rule-the-integrator-cannot-express-stays-in-the-step-graph.md), [ADR-047](../adrs/adr-047-a-samplers-mass-its-bans-and-its-draw-are-the-callers-to-state.md), [ADR-053](../adrs/adr-053-a-codec-lms-voice-is-its-references-codes-stamped-with-the-codec.md), [ADR-054](../adrs/adr-054-a-tiktoken-vocabulary-is-merged-by-rank-in-the-shared-bpe.md), [ADR-062](../adrs/adr-062-a-classifier-says-how-many-answers-it-gives.md), [ADR-070](../adrs/adr-070-a-gpl-upstream-is-a-reference-not-a-dependency.md), [ADR-071](../adrs/adr-071-a-phoneme-table-declares-its-conventions.md), [ADR-094](../adrs/adr-094-a-speech-lm-recognizer-is-cut-at-quiet-points-and-its-cache-holds-one-piece.md), [ADR-097](../adrs/adr-097-a-streaming-checkpoint-runs-its-chunk-loop-behind-the-one-pass-door.md) |
+| Decisions | [ADR-151](../adrs/adr-151-a-masked-language-model-answers-two-interfaces.md), [ADR-004](../adrs/adr-004-mil-as-the-single-export-path.md), [ADR-005](../adrs/adr-005-export-config-and-task-registry.md), [ADR-013](../adrs/adr-013-one-door-per-task.md), [ADR-019](../adrs/adr-019-family-12-needs-no-attention-mask.md), [ADR-027](../adrs/adr-027-the-protobuf-owns-pieces-the-fast-tokenizer-owns-ids.md), [ADR-028](../adrs/adr-028-the-relative-attention-bias-is-a-mask.md), [ADR-033](../adrs/adr-033-a-decode-only-table-is-still-a-vocabulary-family.md), [ADR-035](../adrs/adr-035-a-shared-role-is-not-a-shared-table.md), [ADR-039](../adrs/adr-039-a-phase-boundary-is-a-process-boundary.md), [ADR-040](../adrs/adr-040-guidance-belongs-to-the-evaluation-not-the-integrator.md), [ADR-041](../adrs/adr-041-a-text-front-ends-rules-ship-as-data.md), [ADR-043](../adrs/adr-043-a-voice-that-is-attention-state-is-seeded-not-run.md), [ADR-044](../adrs/adr-044-a-front-end-that-chunks-returns-its-chunks-in-the-ids.md), [ADR-045](../adrs/adr-045-a-voice-is-a-file-of-driver-inputs-stamped-with-its-weights.md), [ADR-046](../adrs/adr-046-a-guidance-rule-the-integrator-cannot-express-stays-in-the-step-graph.md), [ADR-047](../adrs/adr-047-a-samplers-mass-its-bans-and-its-draw-are-the-callers-to-state.md), [ADR-053](../adrs/adr-053-a-codec-lms-voice-is-its-references-codes-stamped-with-the-codec.md), [ADR-054](../adrs/adr-054-a-tiktoken-vocabulary-is-merged-by-rank-in-the-shared-bpe.md), [ADR-062](../adrs/adr-062-a-classifier-says-how-many-answers-it-gives.md), [ADR-070](../adrs/adr-070-a-gpl-upstream-is-a-reference-not-a-dependency.md), [ADR-071](../adrs/adr-071-a-phoneme-table-declares-its-conventions.md), [ADR-094](../adrs/adr-094-a-speech-lm-recognizer-is-cut-at-quiet-points-and-its-cache-holds-one-piece.md), [ADR-097](../adrs/adr-097-a-streaming-checkpoint-runs-its-chunk-loop-behind-the-one-pass-door.md) |
 | Retros | [Retro-006](../retros/retro-006-kokoro-shipped-noise.md), [Retro-005](../retros/retro-005-supertonic-fixed-text-length.md), [Retro-013](../retros/retro-013-retrofitting-eight-bespoke-converters.md), [Retro-039](../retros/retro-039-position-zero-was-not-row-zero.md), [Retro-040](../retros/retro-040-the-blocker-was-scoped-from-the-mechanism.md), [Retro-041](../retros/retro-041-two-transposes-merged-and-the-fusion-went-quiet.md), [Retro-046](../retros/retro-046-groups-greater-than-one-was-read-as-depthwise.md), [Retro-048](../retros/retro-048-the-exporters-own-passes-hid-from-its-own-shape-walk.md), [Retro-049](../retros/retro-049-being-more-precise-than-the-reference.md), [Retro-051](../retros/retro-051-a-negative-begin-doubled-the-slice.md), [Retro-052](../retros/retro-052-every-phase-was-right-and-the-join-was-wrong.md), [Retro-053](../retros/retro-053-the-repetition-penalty-compounded-per-occurrence.md), [Retro-054](../retros/retro-054-a-transposed-view-saved-fortran-ordered.md), [Retro-055](../retros/retro-055-a-feedback-loop-cannot-be-gated-free-running.md), [Retro-056](../retros/retro-056-a-fold-checked-after-the-reference-ran-checks-nothing.md), [Retro-057](../retros/retro-057-two-cached-stacks-wrote-one-caches-first-layers.md), [Retro-058](../retros/retro-058-a-size-stated-twice-was-never-compared.md), [Retro-062](../retros/retro-062-an-f32-wrapper-check-could-not-tell-a-spelling-from-a-defect.md), [Retro-063](../retros/retro-063-an-expand-as-was-lowered-as-an-identity.md), [Retro-064](../retros/retro-064-the-dft-basis-was-built-in-fp32.md), [Retro-065](../retros/retro-065-nemo-masks-were-baked-all-true.md), [Retro-068](../retros/retro-068-a-slice-end-the-walk-could-not-read-kept-the-whole-axis.md), [Retro-069](../retros/retro-069-a-mean-that-kept-its-axis-interleaved-a-concat.md), [Retro-078](../retros/retro-078-the-fusion-went-quiet-again.md), [Retro-079](../retros/retro-079-the-references-default-path-was-the-broken-one.md), [Retro-080](../retros/retro-080-a-gather-read-a-view-as-rows.md), [Retro-081](../retros/retro-081-piper-has-two-framings.md), [Retro-106](../retros/retro-106-a-wider-fusion-reached-a-walk-that-did-not-know-its-op.md) |
 | Archive | [Flagship coverage, Aug 2026](../archive/ledger-2026-08-model-coverage.md) |
 | Active tasks | [Backlog → Models](../backlog/active-index.md#models) |

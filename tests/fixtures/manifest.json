@@ -140,6 +140,36 @@
       "kind": null,
       "produced_by": null
     },
+    "LOOM_ETTIN_DECODER_GGUF": {
+      "path": "ettin_decoder.gguf",
+      "used_by": [
+        "test_e2e_ettin"
+      ],
+      "sha256": null,
+      "bytes": null,
+      "kind": null,
+      "produced_by": null
+    },
+    "LOOM_ETTIN_ENCODER_GGUF": {
+      "path": "ettin_encoder.gguf",
+      "used_by": [
+        "test_e2e_ettin"
+      ],
+      "sha256": null,
+      "bytes": null,
+      "kind": null,
+      "produced_by": null
+    },
+    "LOOM_ETTIN_ENC_FROM_DEC_GGUF": {
+      "path": "ettin_enc_from_dec.gguf",
+      "used_by": [
+        "test_e2e_ettin"
+      ],
+      "sha256": null,
+      "bytes": null,
+      "kind": null,
+      "produced_by": null
+    },
     "LOOM_F5_TTS_GGUF": {
       "path": "f5_tts.gguf",
       "used_by": [

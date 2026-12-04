@@ -98,6 +98,12 @@ const char* kScript = R"lua(
         return out
     end
 
+    -- `loom.top_k_row` over the last row: {id, probability, ...}, best first (ADR-151).
+    function top_k(inputs)
+        local gen = logits(inputs.tokens)
+        return loom.top_k_row('stage_b', -1, inputs.k, gen)
+    end
+
     local EXPECTED = {
         'it is a count of candidates',
         'cumulative probability',
@@ -711,6 +717,32 @@ int main() {
             }
             LOOM_CHECK(reached.size() >= 2);   // otherwise the scan proved nothing about the walk
         }
+    }
+
+    // ---- `loom.top_k_row`: the row's own ranking, with the WHOLE row's softmax behind the numbers -----
+    {
+        const std::vector<double> tokens = {1, 2, 3};
+        const auto row = std::get<std::vector<double>>(bridge.call("logits_row", {{"tokens", tokens}}));
+        double total = 0.0;
+        for (double x : row) total += std::exp(x);
+        std::vector<int> order(row.size());
+        for (size_t i = 0; i < row.size(); ++i) order[i] = static_cast<int>(i);
+        std::sort(order.begin(), order.end(), [&](int a, int b) { return row[a] > row[b]; });
+        // k = 2 and k past the width: the second returns every class and its probabilities sum to 1.
+        for (double k : {2.0, 50.0}) {
+            const auto got = std::get<std::vector<double>>(bridge.call("top_k", {{"tokens", tokens}, {"k", k}}));
+            const size_t want = std::min<size_t>(static_cast<size_t>(k), row.size());
+            LOOM_CHECK(got.size() == 2 * want);
+            double sum = 0.0;
+            for (size_t i = 0; i < want && 2 * i + 1 < got.size(); ++i) {
+                LOOM_CHECK(got[2 * i] == order[i]);
+                LOOM_CHECK(std::abs(got[2 * i + 1] - std::exp(row[order[i]]) / total) < 1e-6);
+                sum += got[2 * i + 1];
+            }
+            if (want == row.size()) LOOM_CHECK(std::abs(sum - 1.0) < 1e-9);
+            else LOOM_CHECK(sum < 1.0 - 1e-6);
+        }
+        LOOM_CHECK_THROWS(bridge.call("top_k", {{"tokens", tokens}, {"k", 0.0}}), loom::Error);
     }
 
     LOOM_TEST_REPORT_AND_RETURN();

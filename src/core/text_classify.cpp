@@ -44,6 +44,10 @@ std::vector<TokenLabel> classify(LoomLuaBridge& bridge, const GgufModel& model,
     }
 
     const ModelContract contract = ModelContract::read(model);
+    if (contract.output_granularity == granularity::MASK) {
+        throw Error("classify: this model answers once per [MASK], not once per token; "
+                    "`loom::text::fill_mask` is its door.");
+    }
 
     std::unordered_map<std::string, LoomLuaBridge::Value> args = options.extra_inputs;
     // `tokens` is the exporter's guaranteed alias for a driver's primary input whatever the traced
