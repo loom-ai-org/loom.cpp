@@ -169,6 +169,12 @@ add_test(NAME test_e2e_sliding_window_attention COMMAND test_e2e_sliding_window_
 set_tests_properties(test_e2e_sliding_window_attention PROPERTIES LABELS gate)
 set_tests_properties(test_e2e_sliding_window_attention PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(test_e2e_ettin gate/test_e2e_ettin.cpp)
+target_link_libraries(test_e2e_ettin PRIVATE loom::engine)
+add_test(NAME test_e2e_ettin COMMAND test_e2e_ettin)
+set_tests_properties(test_e2e_ettin PROPERTIES LABELS gate)
+set_tests_properties(test_e2e_ettin PROPERTIES SKIP_RETURN_CODE 77)
+
 add_executable(test_e2e_spm_byte_fallback_tokenizer gate/test_e2e_spm_byte_fallback_tokenizer.cpp)
 target_link_libraries(test_e2e_spm_byte_fallback_tokenizer PRIVATE loom::engine)
 add_test(NAME test_e2e_spm_byte_fallback_tokenizer COMMAND test_e2e_spm_byte_fallback_tokenizer)
