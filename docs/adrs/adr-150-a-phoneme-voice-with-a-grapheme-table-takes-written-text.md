@@ -161,10 +161,10 @@ Two known differences in a span, both for input that is not written in the table
 | `[[BOM]]` | `1, 11, 0, 21, 0, 19, 2` | `1, 2` |
 | `[[bão]]`, `ã` precomposed | `1, 11, 0, 10, 0, 29, 0, 21, 2` | `1, 11, 0, 21, 2` |
 | `[[BÃO]]`, `Ã` decomposed | `1, 11, 0, 10, 0, 29, 0, 21, 2` | `1, 29, 2` |
-| `[[BÃO]]`, `Ã` precomposed | `1, 11, 0, 21, 2` | `1, 2` |
+| `[[BÃO]]`, `Ã` precomposed | `1, 11, 0, 10, 0, 29, 0, 21, 2` | `1, 2` |
 
-The decomposed `[[bão]]` gives the phoonnx ids by plain lookup, because a span is not normalized. The
-phoonnx ids for the precomposed `[[BÃO]]` drop the vowel, which is a phoonnx defect.
+The decomposed `[[bão]]` gives the phoonnx ids by plain lookup, because a span is not normalized. phoonnx
+reads the precomposed `[[BÃO]]` as its lowercase and then splits it.
 
 The audio of the two runtimes is not compared yet: that needs a baked PhoneVITS checkpoint.
 
