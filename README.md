@@ -88,8 +88,97 @@ $loom_cli --model pocket-tts-q8_0_pc.gguf --prompt "Hello from loom." --out hi.w
 $loom_cli --model gemma-3-270m-it.gguf --chat --prompt "Tell me a joke."          # chat
 ```
 
-CMake fetches every dependency (ggml, LuaJIT, nlohmann_json). Building for a GPU, for 32-bit ARM, and
-running the tests are covered in [`docs/BUILDING.md`](docs/BUILDING.md).
+CMake fetches every dependency (ggml, LuaJIT, nlohmann_json, Monocypher). Building for a GPU, for 32-bit ARM,
+and running the tests are covered in [`docs/BUILDING.md`](docs/BUILDING.md).
+
+### Signed model files
+
+A model file carries code (its driver script), so the engine checks who published it before reading it
+([ADR-148](docs/adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)).
+`model.gguf` is signed by a detached `model.gguf.sig` (Ed25519 over the file's SHA-256), checked against the
+keys you trust: the loom-ai-org key built into the engine, the files `LOOM_TRUSTED_KEYS` names, and
+`~/.config/loom/trusted_keys`. The driver itself runs in a sandbox with no file, process or FFI access, whoever
+signed it ([ADR-147](docs/adrs/adr-147-a-models-scripts-run-in-a-sandbox.md)).
+
+* `LOOM_VERIFY=require` (the default): only files signed by a trusted key load.
+* `LOOM_VERIFY=warn`: a file that does not match its signature is refused. An unsigned file, or one signed by a
+  key you do not trust, loads with a warning. Use it for your own unsigned exports.
+* `LOOM_VERIFY=off`: no check.
+
+A host can also set the policy for one load, for one file you trust: loom-py's
+`Model.from_file(path, verify=False)`, or the `trust::Options` argument of `GgufModel::load` in C++.
+
+A machine hashes each file once: a verified file is recorded in `~/.cache/loom/verified` and not hashed again
+until it changes (`LOOM_VERIFY_CACHE=off` disables that). On a small board fed from a machine you control, you can
+also check there with `scripts/loom_sign.py verify KEYS model.gguf`, copy the file over, and run the board with
+`LOOM_VERIFY=off`.
+
+#### Publishing your own models
+
+1. **Make a key pair, once.** `loom-sign keygen acme` (from `pip install "loom-exporter[sign]"`), or
+   `scripts/loom_sign.py keygen acme` here. It writes:
+   * `acme.key`, the secret half (mode 0600). Anyone who has it can sign as you. Never commit it, upload it or
+     copy it to a build machine you do not control, and back it up offline: a lost key cannot be recovered, and
+     a new one means every user has to accept it again.
+   * `acme.pub`, the public half, one line: `ed25519 <base64 key> acme`. This is what you publish.
+2. **Sign every file you publish, after its last change.** `loom-export CKPT -o model.gguf --sign-key acme.key`
+   signs as it exports (each companion file too; `$LOOM_SIGN_KEY` works as well). For files made another way,
+   voice files included: `loom-sign sign acme.key model.gguf voices/*.gguf`. A re-export or any edit needs a new
+   signature: the engine refuses a file that is not the one its `.sig` signed.
+3. **Check before uploading**: `scripts/loom_sign.py verify acme.pub model.gguf`, or load it with loom-py's
+   `loom.Model.from_file("model.gguf", trusted_keys="acme.pub")`.
+4. **Publish the file, its `.sig` and your `.pub` together.** On the Hugging Face Hub, put `model.gguf`,
+   `model.gguf.sig` and `acme.pub` at the repo's top level (voices and their `.sig` files under `voices/`):
+   `hf upload acme/my-tts ./out .`. loom-py's `from_pretrained` downloads each `.sig` with its file.
+5. **Use one key for all your repos.** loom-py accepts one key per Hub owner (below): a repo of yours signed
+   with a different key is refused by everyone who already uses another of your repos.
+6. **Publish your key's id somewhere you control as well** (your website, your GitHub, the model card), so a
+   user can check that the key their machine accepted is yours: `loom-sign keyid acme.pub`.
+
+#### Trusting other publishers
+
+A key line is `ed25519 <base64 key> [name] [scope=<pattern>]...`. With a scope, the key vouches only for files
+whose origin matches it: `hf://<owner>/<repo>/<file>` for a Hub download, the file's absolute path otherwise.
+`*` matches any run of characters, `/` included. So `scope=hf://acme/*` is every repo of the Hub user acme, and
+`scope=/srv/models/acme/*` a directory. Without a scope a key vouches for any file, so give a third party's key
+one: then one publisher's key cannot vouch for another's files
+([ADR-149](docs/adrs/adr-149-a-third-partys-key-is-trusted-for-its-own-origins.md)).
+
+```sh
+python -m loom trust add acme.pub --scope 'hf://acme/*'   # loom-py; or loom.trust_key("acme.pub", scope=...)
+python -m loom trust list                                  # every trusted key, with its scopes and source
+python -m loom trust remove 56475aa75463474c               # by key id; the user's file only
+```
+
+Without loom-py, append the line to `~/.config/loom/trusted_keys` (`%APPDATA%\loom\trusted_keys` on Windows),
+or name a file of key lines in `LOOM_TRUSTED_KEYS`. The engine reads them at every load. For one load only,
+loom-py takes `trusted_keys=` and C++ takes `trust::Options::keys`.
+
+#### A key accepted on first use
+
+When loom-py's `from_pretrained` downloads from a repo outside loom-ai-org under `require`, and you have not
+passed `trusted_keys=`, it looks for the repo's top-level `*.pub` before downloading the model:
+
+* **The first time** it sees a repo of that owner, it trusts the key for `hf://<owner>/*` and warns
+  ("trusting key ... on first use"). The line goes in your `trusted_keys` with a `# pinned on first use from
+  ...` comment.
+* **One key per Hub owner.** From then on, every repo of that owner must be signed by the same key: another of
+  its repos publishing a different key is refused before anything is downloaded, and so is a repo publishing
+  more than one key. Another owner is another domain, with its own key.
+
+What to watch out for:
+
+* **The first use is trusted on the repo's word.** A key that came from the repo shows the files are the ones
+  the repo's owner signed, not who the owner is: whoever controls the repo can sign anything with a key of
+  their own. Read the warning, and compare the key id with one the publisher shows somewhere else. If it does
+  not match, or you would rather not trust it, `python -m loom trust remove <id>`.
+* **A refused key change is the protection working.** The repo, or another repo of the same owner, now shows a
+  key that is not the one you pinned: it may have been taken over. If the publisher really did replace its
+  key, confirm that with them outside the repo, then `python -m loom trust remove <old id> --scope
+  'hf://<owner>/*'` and load again, which pins the new key on its first use.
+* **A key you add by hand for `hf://<owner>/*` counts as the pin**, and a repo with no `.pub` of its own still
+  loads if it is signed by the owner's pinned key.
+* **loom-ai-org's repos are never asked for a key**: the built-in key is their only one.
 
 ## Performance
 

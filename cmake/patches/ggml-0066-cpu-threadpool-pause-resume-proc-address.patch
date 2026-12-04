@@ -1,0 +1,19 @@
+diff --git a/src/ggml-cpu/ggml-cpu.cpp b/src/ggml-cpu/ggml-cpu.cpp
+--- a/src/ggml-cpu/ggml-cpu.cpp
++++ b/src/ggml-cpu/ggml-cpu.cpp
+@@ -708,6 +708,15 @@
+     if (strcmp(name, "ggml_backend_cpu_set_threadpool") == 0) {
+         return (void *)ggml_backend_cpu_set_threadpool;
+     }
++    // loom (ggml-0066): a caller that swaps a pool off a backend (which pauses it) while another thread may
++    // be inside a compute on it must be able to resume it, or a worker that saw the pause before the graph
++    // sleeps and the compute waits at the barrier forever. Reachable here for a GGML_BACKEND_DL build.
++    if (strcmp(name, "ggml_threadpool_pause") == 0) {
++        return (void *)ggml_threadpool_pause;
++    }
++    if (strcmp(name, "ggml_threadpool_resume") == 0) {
++        return (void *)ggml_threadpool_resume;
++    }
+ 
+     return NULL;
+ 

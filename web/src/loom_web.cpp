@@ -192,6 +192,30 @@ public:
                 val(emscripten::typed_memory_view(bytes.size(), reinterpret_cast<const uint8_t*>(bytes.data()))));
         });
     }
+    // The rule-based phonemizer a "phonemes" voice carries (ADR-145), as loom-py's binding exposes it:
+    // text to IPA plus what the script could not read, which the JS layer warns about. It runs in its
+    // own Lua state and no graph, so neither call suspends under JSPI.
+    bool has_phonemizer() const { return tokenizer_ && tokenizer_->has_phonemizer(); }
+    val phonemize(const std::string& text, const std::string& lang) const {
+        return guarded([&] {
+            const loom::RuleBasedPhonemizer::Result r = tokenizer().phonemize(text, lang);
+            val out = val::object();
+            out.set("ipa", r.ipa);
+            out.set("dropped", r.dropped);
+            return out;
+        });
+    }
+    // `entries`: an array of [word, ipa] pairs.
+    void set_lexicon(const std::string& lang, const val& entries) const {
+        guarded([&] {
+            std::vector<std::pair<std::string, std::string>> converted;
+            const int n = entries["length"].as<int>();
+            for (int i = 0; i < n; ++i) {
+                converted.emplace_back(entries[i][0].as<std::string>(), entries[i][1].as<std::string>());
+            }
+            tokenizer().set_lexicon(lang, converted);
+        });
+    }
     val chat_roles() const {
         val out = val::array();
         if (chat_) for (const std::string& r : chat_->roles()) out.call<void>("push", r);
@@ -374,6 +398,9 @@ EMSCRIPTEN_BINDINGS(loom) {
         .function("tokenizerKind", &Model::tokenizer_kind)
         .function("encode", &Model::encode)
         .function("decodeBytes", &Model::decode_bytes)
+        .function("hasPhonemizer", &Model::has_phonemizer)
+        .function("phonemize", &Model::phonemize)
+        .function("setLexicon", &Model::set_lexicon)
         .function("chatRoles", &Model::chat_roles)
         .function("applyChatTemplate", &Model::apply_chat_template)
         .function("eosTokenIds", &Model::eos_token_ids)

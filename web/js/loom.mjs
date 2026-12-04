@@ -27,9 +27,11 @@ export async function webgpuAvailable() {
  * Load the engine. `flavour` is "webgpu", "cpu" or "auto" (the default): WebGPU when
  * `webgpuAvailable()`, else the CPU build, which runs anywhere WebAssembly does. `base` is where the
  * `loom-<flavour>.mjs/.wasm` pair lives (this file's directory by default). `env` sets the engine's
- * environment variables (`{LOOM_PROFILE: "1"}`).
+ * environment variables (`{LOOM_PROFILE: "1"}`, `{LOOM_VERIFY: "require"}`). `trustedKeys` adds keys the
+ * engine trusts for model signatures (ADR-148): the text of a trusted_keys file, or its lines as an array
+ * (`"ed25519 <base64 key> name"`).
  */
-export async function init({ flavour = "auto", base = HERE, env = {} } = {}) {
+export async function init({ flavour = "auto", base = HERE, env = {}, trustedKeys } = {}) {
   if (flavour === "auto") flavour = (await webgpuAvailable()) ? "webgpu" : "cpu";
   if (flavour !== "cpu" && flavour !== "webgpu") throw new Error(`flavour is "auto", "cpu" or "webgpu", not ${flavour}`);
   const url = new URL(`loom-${flavour}.mjs`, base);
@@ -38,13 +40,48 @@ export async function init({ flavour = "auto", base = HERE, env = {} } = {}) {
     locateFile: (path) => new URL(path, base).href,
     print: (s) => console.log(s),
     printErr: (s) => console.warn(s),
-    // The engine's environment (LOOM_PROFILE, LOOM_DEVICE, ...), which a page has no other way to set.
-    preRun: [(m) => Object.keys(env).length && Object.assign(m.ENV, env)],
+    // The engine's environment (LOOM_PROFILE, LOOM_DEVICE, ...), which a page has no other way to set. The
+    // engine reads it at startup, so it is set here, as is the trusted keys file it names.
+    preRun: [(m) => {
+      const vars = { ...env };
+      if (trustedKeys != null) {
+        const text = Array.isArray(trustedKeys) ? trustedKeys.join("\n") + "\n" : String(trustedKeys);
+        m.FS.mkdirTree("/loom-config");
+        m.FS.writeFile("/loom-config/trusted_keys", text);
+        vars.LOOM_TRUSTED_KEYS = vars.LOOM_TRUSTED_KEYS ? `${vars.LOOM_TRUSTED_KEYS}:/loom-config/trusted_keys` : "/loom-config/trusted_keys";
+      }
+      Object.assign(m.ENV, vars);
+    }],
   });
   return new Loom(module, flavour);
 }
 
 let fileCounter = 0;
+
+// The detached signature beside a model given by URL or path (`model.gguf.sig`, ADR-148), or null when there is
+// none: an unsigned file is the engine's policy to judge, not a fetch error.
+async function signatureOf(source, signature) {
+  if (signature === false) return null;
+  if (signature != null) return bytesOf(signature);
+  if (!(typeof source === "string" || source instanceof URL)) return null;
+  const s = String(source);
+  if (IS_NODE && !/^(https?|data|blob):/.test(s)) {
+    const { readFile } = await import("node:fs/promises");
+    try {
+      return new Uint8Array(await readFile(s.startsWith("file:") ? new URL(`${s}.sig`) : `${s}.sig`));
+    } catch (e) {
+      if (e.code === "ENOENT") return null;
+      throw e;
+    }
+  }
+  if (!/^https?:/.test(s)) return null;
+  const url = new URL(s);
+  url.pathname += ".sig";
+  const response = await fetch(url);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`fetching ${url}: HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
 
 async function bytesOf(source) {
   if (source instanceof Uint8Array) return source;
@@ -87,25 +124,38 @@ export class Loom {
     return result;
   }
 
-  _write(bytes, suffix) {
+  _write(bytes, suffix, signature = null) {
     const path = `/loom/${++fileCounter}${suffix}`;
     this.module.FS.writeFile(path, bytes);
+    if (signature != null) this.module.FS.writeFile(`${path}.sig`, signature);
     return path;
+  }
+
+  _unlink(path) {
+    this.module.FS.unlink(path);
+    try {
+      this.module.FS.unlink(`${path}.sig`);
+    } catch {}
   }
 
   /**
    * Load a loom GGUF from a URL (or a path in Node, or the bytes). `device` is the engine's spec: ""
    * picks the best device (the WebGPU adapter on the WebGPU build), "cpu" pins the CPU.
+   *
+   * The engine checks the file against its signature before reading it (ADR-148). For a URL or a path,
+   * `<source>.sig` is fetched beside it when it exists; `signature` gives it instead (bytes, a URL or a
+   * path), as it must for a model given as bytes, and `signature: false` sends none. What an unsigned or
+   * badly signed file does is the engine's policy, `env.LOOM_VERIFY` in `init`.
    */
-  async loadModel(source, { device = "" } = {}) {
-    const bytes = await bytesOf(source);
-    const path = this._write(bytes, ".gguf");
+  async loadModel(source, { device = "", signature } = {}) {
+    const [bytes, sig] = await Promise.all([bytesOf(source), signatureOf(source, signature)]);
+    const path = this._write(bytes, ".gguf", sig);
     try {
       const handle = await this._run(() => this.module.loadModel(path, device));
       return new Model(this, handle, typeof source === "string" ? source : "");
     } finally {
       // The weights are in the backend's buffers now; the file's copy in the heap is not needed.
-      this.module.FS.unlink(path);
+      this._unlink(path);
     }
   }
 }
@@ -192,20 +242,49 @@ export class Model {
   get eosTokenIds() { return [...this._h.eosTokenIds()]; }
   get hasTokenizer() { return this._h.tokenizerKind() !== ""; }
 
+  /** Whether the file carries its own rule-based phonemizer (ADR-145), so `text2speech` takes text as it is. */
+  get hasPhonemizer() { return this._h.hasPhonemizer(); }
+
   tokenize(text, lang = "") { return this._h.encode(text, lang); }
+
+  /**
+   * The file's phonemizer: `{ipa, dropped}` for `text`, where `dropped` is what it could not read (digits,
+   * symbols), in text order. `language` is one of `contract.languages`, the first when omitted.
+   */
+  phonemize(text, language) { return this._h.phonemize(text, this._phonemizerLanguage(language)); }
+
+  /** Word -> IPA entries over the file's phonemizer for `language`: `{word: ipa}` or `[[word, ipa], ...]`. */
+  setLexicon(entries, { language } = {}) {
+    const pairs = Array.isArray(entries) ? entries : Object.entries(entries);
+    this._h.setLexicon(this._phonemizerLanguage(language), pairs.map(([word, ipa]) => [String(word), String(ipa)]));
+  }
+
+  _phonemizerLanguage(language) {
+    const declared = this.contract.languages || [];
+    if (language == null) return declared[0] ?? "";
+    if (!declared.includes(language)) {
+      throw new Error(`language ${language} is not one this voice's phonemizer reads; it reads ` +
+        `${declared.join(", ")} (model.contract.languages)`);
+    }
+    return language;
+  }
   detokenize(ids) { return new TextDecoder().decode(this._h.decodeBytes(Int32Array.from(ids))); }
   applyChatTemplate(messages, addGenerationPrompt = true) {
     const list = typeof messages === "string" ? [{ role: "user", content: messages }] : messages;
     return this._h.applyChatTemplate(list.map((m) => ({ role: m.role, content: m.content })), addGenerationPrompt);
   }
 
-  /** A voice file (ADR-045) for this model, from a URL, a path or its bytes: pass it as `voice`. */
-  async loadVoice(source) {
-    const path = this._loom._write(await bytesOf(source), ".gguf");
+  /**
+   * A voice file (ADR-045) for this model, from a URL, a path or its bytes: pass it as `voice`. It is checked
+   * against its signature like a model (`signature` as in `loadModel`).
+   */
+  async loadVoice(source, { signature } = {}) {
+    const [bytes, sig] = await Promise.all([bytesOf(source), signatureOf(source, signature)]);
+    const path = this._loom._write(bytes, ".gguf", sig);
     try {
       return this._h.loadVoice(path);
     } finally {
-      this._loom.module.FS.unlink(path);
+      this._loom._unlink(path);
     }
   }
 
@@ -321,8 +400,11 @@ class Text2Speech {
    * Speak `text`: `{samples: Float32Array, sampleRate}`.
    *
    * `text` needs a front end the file declares: a vocabulary (`contract.text_frontend == "vocab"`), or a
-   * phoneme table plus `phonemize(text, language)`, an async function from your own G2P (loom-py's
-   * phonemisers are Python). `phonemes` (an IPA string) and `tokens` (ids) skip that step. `voice` is one
+   * phoneme table plus a phonemizer. A file that carries its phonemizer (`model.hasPhonemizer`, ADR-145)
+   * runs it on `text`, in `language` (one of `contract.languages`), and warns about what it could not
+   * read. For one that does not, pass `phonemize(text, language)`, an async function from your own G2P
+   * (loom-py's phonemisers are Python); it also overrides the file's. `phonemes` (an IPA string) and
+   * `tokens` (ids) skip that step. `voice` is one
    * of `model.voices`, or a voice from `model.loadVoice(...)`. `inputs` go to the driver as they are.
    */
   async infer(text, options = {}) {
@@ -394,14 +476,34 @@ class Text2Speech {
     if (phonemes != null) return typeof phonemes === "string" ? [...this.m.tokenize(phonemes)] : [...phonemes];
     const frontend = this.m.contract.text_frontend;
     if (frontend === "phonemes") {
-      if (!phonemize) {
-        throw new Error(`this model reads ${this.m.contract.phoneme_alphabet || "ipa"} phonemes: pass phonemize: ` +
-          `async (text, language) => ipa from your own G2P, or phonemes: "..."`);
+      if (phonemize) {
+        const lang = language || (this.m.contract.languages || ["en"])[0];
+        return [...this.m.tokenize(await phonemize(text, lang))];
       }
-      const lang = language || (this.m.contract.languages || ["en"])[0];
-      return [...this.m.tokenize(await phonemize(text, lang))];
+      if (this.m.hasPhonemizer) return [...this.m.tokenize(this._filePhonemes(text, language))];
+      throw new Error(`this model reads ${this.m.contract.phoneme_alphabet || "ipa"} phonemes and carries no ` +
+        `phonemizer: pass phonemize: async (text, language) => ipa from your own G2P, or phonemes: "..."`);
     }
     if (frontend !== "vocab") throw new Error("this model declares no text front end: pass tokens or phonemes");
     return [...this.m.tokenize(text, language || "")];
+  }
+
+  // The voice's own phonemizer (ADR-145), the rules it was trained with: loom-py's `_file_phonemes`. What
+  // the script could not read is left out of the audio, so it is reported, as loom-py warns.
+  _filePhonemes(text, language) {
+    // loom-py folds a declared style's IPA in Python (`phonemizers.fold`), which this layer does not have:
+    // refused, because the unfolded string would sound wrong with nothing saying why.
+    const style = this.m._hparam("tts.phoneme_style");
+    if (style) {
+      throw new Error(`this voice declares phoneme style ${style}, which only loom-py folds to: pass phonemes: ` +
+        `"..." in its conventions`);
+    }
+    const lang = this.m._phonemizerLanguage(language);
+    const { ipa, dropped } = this.m.phonemize(text, lang);
+    if (dropped) {
+      console.warn(`loom: this voice's phonemizer could not read ${JSON.stringify(dropped)} in ${JSON.stringify(lang)} ` +
+        `and left it out, so the audio skips it. Spell numbers, dates and symbols out before synthesis.`);
+    }
+    return ipa;
   }
 }

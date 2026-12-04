@@ -2,7 +2,7 @@
 type: epic
 status: active
 domain: packaging
-last_updated: 2026-11-19
+last_updated: 2026-12-02
 ---
 
 # Epic-08: Packaging and Release
@@ -77,7 +77,7 @@ list (Supertonic's style example did, and its TTS row skipped), because the gate
 
 | | |
 |---|---|
-| Decisions | [ADR-011](../adrs/adr-011-three-repositories.md), [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md) (`web/`: the `loom-web` npm package), [ADR-009](../adrs/adr-009-backends-as-dynamic-libraries.md), [ADR-025](../adrs/adr-025-armv6-is-built-in-its-own-emulated-userland.md), [ADR-026](../adrs/adr-026-armv6-is-the-floor-and-gets-its-own-kernels.md), [ADR-037](../adrs/adr-037-the-version-lives-in-one-file.md) |
+| Decisions | [ADR-011](../adrs/adr-011-three-repositories.md), [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md) (`web/`: the `loom-web` npm package), [ADR-009](../adrs/adr-009-backends-as-dynamic-libraries.md), [ADR-025](../adrs/adr-025-armv6-is-built-in-its-own-emulated-userland.md), [ADR-026](../adrs/adr-026-armv6-is-the-floor-and-gets-its-own-kernels.md), [ADR-037](../adrs/adr-037-the-version-lives-in-one-file.md), [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md) (a model file is checked against its detached Ed25519 signature before it is parsed; `LOOM_VERIFY`, `scripts/loom_sign.py`), [ADR-149](../adrs/adr-149-a-third-partys-key-is-trusted-for-its-own-origins.md) (a key can be scoped to origins; a third-party Hub repo's key is pinned on first use) |
 | Retros | [Retro-008](../retros/retro-008-a-gate-that-was-green-for-the-wrong-reason.md), [Retro-024](../retros/retro-024-a-blocker-read-from-one-half-of-an-agreement.md), [Retro-033](../retros/retro-033-a-shared-library-links-clean-without-its-symbols.md), [Retro-034](../retros/retro-034-the-boards-own-libstdcxx.md), [Retro-035](../retros/retro-035-the-emulator-said-it-was-an-arm10e.md), [Retro-036](../retros/retro-036-one-switch-two-decisions.md), [Retro-037](../retros/retro-037-ps-said-six-percent-top-said-fifty.md), [Retro-038](../retros/retro-038-two-panels-on-one-cache-way.md) |
 | Active tasks | [Backlog → Packaging](../backlog/active-index.md#packaging--release) |
 
@@ -262,8 +262,8 @@ What was open here has since closed, and is recorded rather than tracked:
 * **The `loom-py` submodule pointer — DONE.** Bumping it is a release-time act, as this item said, and
   it is now part of the cut: rc10 pins `vendor/loom.cpp` at `main`'s tip and the wheels are built from
   that pin.
-* **Windows** builds with MSVC since 2026-11-07 ([ADR-096](../adrs/adr-096-windows-builds-with-msvc-and-luajit-is-built-by-cmake.md)); its wheels are not
-  published until a `windows-latest` CI row builds them.
+* **Windows** builds with MSVC since 2026-11-07 ([ADR-096](../adrs/adr-096-windows-builds-with-msvc-and-luajit-is-built-by-cmake.md)); loom-py's
+  `wheels.yml` builds its wheels and publishes them to PyPI from the release after 1.0.0.
 
 
 ## 5. The Record

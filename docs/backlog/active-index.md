@@ -1,7 +1,7 @@
 ---
 type: index
 category: backlog
-last_updated: 2026-11-28
+last_updated: 2026-12-02
 ---
 
 # Active Ledger — Open Work Across All Three Repos
@@ -166,17 +166,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   precision** (the waveform is 2.1e-3 from upstream at f64 where upstream's own f32 is 5.7e-4: 512-tap
   convolutions summed in f32). *Context: [ADR-133](../adrs/adr-133-tiny-voca-renders-its-pulse-train-in-the-driver-and-speaks-a-sentence-at-a-time.md),
   [ADR-134](../adrs/adr-134-tiny-voca-splits-its-pulse-train-at-the-frame-and-draws-torch-noise-in-the-engine.md)*
-* [ ] **A persistent CPU threadpool: measured small on the Pi 4, unmeasured on many cores** (2026-11-18). ggml's CPU
-  backend holds no pool, so every graph compute creates N - 1 threads and joins them. A prototype giving the backend
-  one pool (`ggml_threadpool_new` + `ggml_backend_cpu_set_threadpool` at device open; not committed), paired 3 rounds
-  on the Pi 4 at 4 threads, without/with: VITS 0.993x, Moonshine 1.019x, Qwen3 decode 0.997x, Pocket TTS 1.011x,
-  Paradee 1.004x at poll 50; Qwen3 1.004x and Pocket 1.004x at poll 0. ADR-136 had already taken the case that
-  mattered (a sweep's per-timestep graphs). Open: a many-core x86 box, where a compute creates up to 23 threads
-  (the 24-core workstation), over a graph-per-token or graph-per-frame loop; and what a spinning pool costs the
-  driver's host work there. A small-graph model on 2 cores (rawi, Ryzen 3 3250U, 2026-11-28) gains nothing either:
-  0.99-1.02x at poll 0 and 50, although it is 3-9% faster at `LOOM_N_THREADS=1`. What its 26-row graphs lose on two
-  threads is not the threads' creation ([ADR-144](../adrs/adr-144-a-bilstm-stack-swept-a-layer-at-a-time-projects-every-layer.md)).
-  *Context: [ADR-136](../adrs/adr-136-a-recurrent-sweep-runs-its-cells-on-one-thread.md)*
 * [ ] **Paradee-8M v1.3: publish after 1.0.0 (F32 + Q8_0_PC; voices by name and the `kokoro` text style
   need loom-py 1.0.0)** (built 2026-11-18; every duration upstream's, 56-67 dB from it; Q8_0_PC keeps ALBERT
   in float, which English needs).
@@ -449,6 +438,10 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Engine — correctness
 
+* [ ] **A voice file is not bound to its model.** A voice's `.sig` could name the model's digest, and
+  `load_voice` could check it. Today each file is checked on its own. *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **A model's script can loop forever or allocate without bound.** An instruction-count hook and a memory
+  cap on the driver and phonemizer states. *Context: [ADR-147](../adrs/adr-147-a-models-scripts-run-in-a-sandbox.md)*
 * [ ] **The hybrid path still lays a graph out by the graph before it.** `GraphBuilder::allocate_scheduled`
   hands `ggml_backend_sched_alloc_graph` the graph, and the scheduler's gallocr re-plans only when it does not
   fit, as the CPU path did until [Retro-105](../retros/retro-105-a-graph-laid-out-by-the-graph-before-it.md).
@@ -503,6 +496,24 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
   Kit on the workstation: `/mnt/datasets/loom-chatterbox-prof/` (the English checkpoint, `torch_baseline.py`,
   `timer_patch.py` for per-module wall times in the bridge, `mm_bench.cpp`); a re-export takes ~100 s.
+
+* [ ] **A thread budget for a process that runs several Devices** (2026-11-30). Every `Device::open` takes
+  `default_cpu_thread_count()`, all the physical cores in its affinity mask, whatever other Devices in the process
+  already hold. When the threads of Devices computing at the same time add up to more than the cores, ggml's
+  spin barrier collapses: on the 24-core workstation two 24-thread Devices on two host threads were 400-860x
+  slower per call than one, with the persistent pool on or off
+  ([ADR-146](../adrs/adr-146-a-device-gives-its-cpu-backend-a-persistent-threadpool.md#measurements), the several
+  Devices table). Split by hand (2 x 12, 4 x 6) they run normally. Today a C++ host has to know to set
+  `LOOM_N_THREADS`. loom-py is not exposed through threads, since it holds the GIL through a compute, but
+  separate processes are: a `multiprocessing` pool of 5 processes at 24 threads each never finished.
+  Options to weigh, after measuring which hosts actually run several Devices:
+  * a process-wide count that `Device::open` draws from and `~Device` returns, so the second Device gets what
+    is left (and what does the first one get back when the second closes?);
+  * a public `Device::open` thread count, so the host splits the cores explicitly;
+  * shrinking only while two Devices compute at once, which ggml's threadpool can't do without a new pool.
+
+  Across processes none of these helps. There the answer is the affinity mask, which the default already
+  honours. Write it down for the server and multiprocessing cases (`taskset`, or `LOOM_N_THREADS` per worker).
 
 * [ ] **P4.35/P4.36 follow-ups.** P4.35-P4.39 are merged (#89-#93, 2026-10-23), and their record is
   [Epic-05](../epics/epic-05-edge-performance.md#p435-p439-whisper-small-on-the-raspberry-pi-4-per-op-2026-10-22), ADR-082 and ADR-083. Two things are still open. (1) A job owning
@@ -1052,11 +1063,6 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   Paradee) takes `phonemes` or a `phonemize` callback in `web/` because loom-py's phonemisers are Python. A file
   that carries its phonemizer runs it in the browser (ADR-145). *Context:
   [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
-* [ ] **ADR-145: the loom-py `phonemes` path.** `text2speech.infer(text)` on a file with a phonemizer calls
-  `Tokenizer::phonemize`, warns on `dropped`, and `loom.phonemizers.set_lexicon` routes to the file's phonemizer.
-  *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
-* [ ] **ADR-145: the web `phonemes` path.** The JS API calls `Tokenizer::phonemize` for a file with a phonemizer.
-  *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
 * [ ] **ADR-145: the exporter option.** loom-exporter `--phonemizer` writes the `loom.phonemizer.*` keys into a
   phoneme voice. *Context: [ADR-145](../adrs/adr-145-a-phoneme-voice-carries-its-rule-based-phonemizer.md)*
 * [ ] **ADR-145: re-export `TigreGotico/kab-DZ-miro-loom` in this layout**, with the exporter option, and point
@@ -1177,6 +1183,12 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
 
 ## Packaging & release
 
+* [ ] **loom-exporter and ADR-148.**
+  * The tests that load fresh exports set `LOOM_VERIFY` or sign them. (Signing an export: `loom-export
+    --sign-key`, loom-exporter#104.)
+  *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
+* [ ] **Model signing: interop with the OpenSSF model-signing format** (its `model_signing` tool), once it takes
+  Ed25519 keys or we take its ECDSA. The layers (DSSE, in-toto) are the same already. *Context: [ADR-148](../adrs/adr-148-a-model-file-is-checked-against-its-signature-before-it-is-parsed.md)*
 * [ ] **Publish `loom-web` to npm** with 1.0.0 (`web/package.json`; the name and scope are the maintainer's call).
   *Context: [ADR-139](../adrs/adr-139-the-engine-runs-in-a-browser-on-webgpu-or-the-cpu.md)*
 * [ ] **1.0.0 release notes: the layout guesses.**
@@ -1195,10 +1207,6 @@ before loom-py's card gate can run against it — `git -C vendor/loom.cpp fetch 
 `checkout <sha>` → rebuild → commit the pointer. A release pins that submodule at `main`'s tip, and
 **that pin is what the wheels are built from**.
 
-* [ ] **Windows wheels in CI.** loom-py builds on Windows with MSVC and its `tests/ci` pass there (verified by
-  hand on a Celeron N4100, 2026-11-07), but nothing builds it automatically. Needs a `windows-latest` row in
-  `wheels.yml` and `ci.yml` (the base wheel and `rt-vulkan`, which needs the Vulkan SDK on the runner), then
-  publishing `win_amd64` with the next release, and README/PLATFORMS saying so. *Context: [ADR-096](../adrs/adr-096-windows-builds-with-msvc-and-luajit-is-built-by-cmake.md)*
 * [ ] **Republish flan-t5-small once `feat/t5-bias-in-graph` (loom-exporter) merges.** The encoder's
   bias moved into the graph (ADR-074), so the GGUF changes: a `positions` input replaces
   `position_bias`, a 257x6 `enc_rel_bias` weight is added, and the driver drops `ENC_REL_BIAS`. It

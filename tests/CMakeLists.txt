@@ -337,6 +337,25 @@ add_test(NAME test_lua_bridge_ode COMMAND test_lua_bridge_ode)
 set_tests_properties(test_lua_bridge_ode PROPERTIES LABELS ci)
 set_tests_properties(test_lua_bridge_ode PROPERTIES FIXTURES_REQUIRED builder_test_gguf_fixture)
 
+# --- ADR-147: a model's driver script runs in a sandbox (no io, os, package, debug, ffi or bytecode).
+add_executable(test_lua_sandbox ci/test_lua_sandbox.cpp)
+target_link_libraries(test_lua_sandbox PRIVATE loom::engine)
+add_test(NAME test_lua_sandbox COMMAND test_lua_sandbox)
+set_tests_properties(test_lua_sandbox PROPERTIES LABELS ci)
+
+# --- ADR-148: a model file is checked against its detached signature before it is parsed. The fixtures are
+#     signed by scripts/loom_sign.py (Python's `cryptography`), a second implementation of the check.
+add_test(
+    NAME gen_signed_gguf_fixture
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_signed_gguf.py ${LOOM_FIXTURE_DIR}/signed
+)
+set_tests_properties(gen_signed_gguf_fixture PROPERTIES LABELS ci FIXTURES_SETUP signed_gguf_fixture)
+add_executable(test_model_trust ci/test_model_trust.cpp)
+target_link_libraries(test_model_trust PRIVATE loom::engine loom_monocypher)
+target_compile_definitions(test_model_trust PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
+add_test(NAME test_model_trust COMMAND test_model_trust)
+set_tests_properties(test_model_trust PROPERTIES LABELS ci FIXTURES_REQUIRED signed_gguf_fixture)
+
 # --- P4.24: loom.sample_row, on the same toy fixture -- 6 classes wide, which is what makes "every
 #     class is eventually drawn" a statement a test can make.
 add_executable(test_sample_row ci/test_sample_row.cpp)
@@ -602,6 +621,12 @@ add_executable(test_default_thread_count ci/test_default_thread_count.cpp)
 target_link_libraries(test_default_thread_count PRIVATE loom::engine)
 add_test(NAME test_default_thread_count COMMAND test_default_thread_count)
 set_tests_properties(test_default_thread_count PROPERTIES LABELS ci)
+
+# The persistent CPU threadpool (ADR-146): it exists, it changes no number, it turns off, and it survives a fork.
+add_executable(test_cpu_threadpool ci/test_cpu_threadpool.cpp)
+target_link_libraries(test_cpu_threadpool PRIVATE loom::engine)
+add_test(NAME test_cpu_threadpool COMMAND test_cpu_threadpool)
+set_tests_properties(test_cpu_threadpool PROPERTIES LABELS ci TIMEOUT 120)
 
 add_executable(test_gallocr_reserve_reuse ci/test_gallocr_reserve_reuse.cpp)
 target_link_libraries(test_gallocr_reserve_reuse PRIVATE loom::engine)
@@ -1258,6 +1283,7 @@ add_test(
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_bad_kind.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_no_entry.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_bad_out.gguf
+            ${LOOM_FIXTURE_DIR}/rule_phonemizer_voice.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_bad_donor.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_donor_lang.gguf
             ${LOOM_FIXTURE_DIR}/rule_phonemizer_donor_twice.gguf
@@ -2317,3 +2343,11 @@ add_executable(test_e2e_qwen3_asr_stream gate/test_e2e_qwen3_asr_stream.cpp)
 target_link_libraries(test_e2e_qwen3_asr_stream PRIVATE loom::engine)
 add_test(NAME test_e2e_qwen3_asr_stream COMMAND test_e2e_qwen3_asr_stream)
 set_tests_properties(test_e2e_qwen3_asr_stream PROPERTIES LABELS gate SKIP_RETURN_CODE 77)
+
+# Every test loads unsigned files (fixtures generated here, gate exports), and the default policy refuses them
+# (ADR-148). So the suite runs with LOOM_VERIFY=off; test_model_trust and web/test/trust.mjs set each policy
+# themselves.
+get_property(loom_all_tests DIRECTORY PROPERTY TESTS)
+foreach(loom_test IN LISTS loom_all_tests)
+    set_property(TEST ${loom_test} APPEND PROPERTY ENVIRONMENT LOOM_VERIFY=off)
+endforeach()

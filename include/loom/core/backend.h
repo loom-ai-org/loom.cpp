@@ -4,6 +4,7 @@
 #include <ggml-cpp.h>
 
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -139,16 +140,25 @@ int default_cpu_thread_count();
 // How many CPU threads a recurrent sweep's per-timestep cell graphs run on: `$LOOM_RECURRENT_THREADS`, else 1.
 //
 // A sweep computes one small graph per timestep (an LSTM cell is a 4H x (in + H) matrix-vector product and
-// a few elementwise ops), and ggml's CPU backend, holding no threadpool, CREATES one for every compute and
-// joins it after (`ggml_graph_compute`'s disposable pool) -- so N threads cost N - 1 thread creations per
-// timestep for work one core does in microseconds. Paradee's six BiLSTMs are ~1480 such graphs: on the Pi 4
-// the whole synthesis took 1.50 s at four threads, 1.14 s at two and 1.55 s at one, before this. A thread
-// count changes no number here: ggml splits a product's ROWS across threads, never its reduction.
+// a few elementwise ops), and ggml's CPU backend, holding no threadpool, CREATED one for every compute and
+// joined it after (`ggml_graph_compute`'s disposable pool) -- so N threads cost N - 1 thread creations per
+// timestep for work one core does in microseconds. That was the measurement below; a Device can now keep a
+// persistent pool (ADR-146, above 8 threads), and whether more than one thread pays for a sweep with it
+// is not measured yet. Paradee's six BiLSTMs are ~1480 such graphs: on the Pi 4 the whole synthesis took
+// 1.50 s at four threads, 1.14 s at two and 1.55 s at one, before this. A thread count changes no number
+// here: ggml splits a product's ROWS across threads, never its reduction.
 int recurrent_cpu_thread_count();
+
+class CpuThreadPool;
 
 // The CPU backend's thread count set to `n` for this object's lifetime, then put back to the engine's own
 // (`default_cpu_thread_count()`, or ggml's default where that is 0). A no-op on any backend that is not a
 // CPU, or for n <= 0.
+//
+// At n == 1 it also takes the backend's persistent pool off it (ADR-146) for its lifetime: a one-thread
+// compute on a pool still takes the pool's mutex and wakes its workers, and a disposable pool of one
+// thread creates none. rawi's per-step sweep, ~210 one-thread cell graphs a sentence, was 1-4% slower
+// with the pool attached.
 class ScopedCpuThreads {
 public:
     ScopedCpuThreads(ggml_backend_t backend, int n);
@@ -158,6 +168,23 @@ public:
 
 private:
     ggml_backend_t backend_ = nullptr;
+    CpuThreadPool* detached_ = nullptr;
+};
+
+// Whether a Device opened right now gives each CPU backend a persistent threadpool (ADR-146): by default
+// when it runs more than 8 threads (`default_cpu_thread_count()`), whatever the count with
+// `LOOM_CPU_POOL=1`, never with `LOOM_CPU_POOL=0`, and never at one thread, which has no workers to keep.
+// Exposed so a host can report it and a test can check it.
+//
+// Without a pool, ggml's CPU backend creates its N - 1 workers at every graph compute and joins them at
+// the end (`ggml_graph_compute`'s disposable pool). With one, the workers are created once, when the
+// Device opens, and wait between computes: they spin for ggml's bounded `poll` (50 unless
+// `LOOM_CPU_POOL_POLL` says otherwise) and then sleep, as the disposable pool's workers do inside a
+// compute. A process that forks keeps working: the child computes on disposable pools (see backend.cpp).
+bool persistent_cpu_threadpool();
+
+struct CpuThreadPoolDeleter {
+    void operator()(CpuThreadPool* pool) const;
 };
 
 // Owns the backends a `Backends` points at. One per host process is the intended shape: the backends it
@@ -277,6 +304,9 @@ private:
     std::string name_;
     std::string description_;
     std::string selection_note_;
+    // One per CPU backend above, when persistent_cpu_threadpool(). Declared after the backends so it is
+    // destroyed BEFORE them: a pool leaves the fork registry before the backend it names is freed.
+    std::vector<std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter>> cpu_pools_;
 };
 
 } // namespace loom

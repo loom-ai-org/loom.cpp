@@ -1,6 +1,7 @@
 #pragma once
 
 #include "loom/core/backend.h"
+#include "loom/core/model_trust.h"
 #include "loom/core/symbol_table.h"
 
 #include <ggml-cpp.h>
@@ -28,7 +29,11 @@ public:
     // less free than the weights need. That refusal is the only clear error such a device gets: past
     // its capacity, RADV accepts the allocation and the run later dies as `ErrorDeviceLost` (see
     // Device::open(spec, weight_bytes)). A device that reports no memory is not checked.
-    static std::unique_ptr<GgufModel> load(const std::string& path, Backends backends);
+    //
+    // Before any of that, the file is checked against its signature (ADR-148) under `verify`, the host's
+    // policy, keys and origin for this load (`trust::Options`), or `LOOM_VERIFY` and the configured keys.
+    static std::unique_ptr<GgufModel> load(const std::string& path, Backends backends,
+                                           const trust::Options& trust_options = {});
 
     // Looks up a weight tensor by its GGUF name (e.g. "blk.0.attn_q.weight"). Throws loom::LoadError if
     // not present -- callers that want a non-throwing check should use has_weight() first.
@@ -48,7 +53,9 @@ public:
     // `ModelContract::read`. **`weight()` and `has_weight()` throw**, naming this loader, because a
     // half-loaded model whose tensors have null data is a segfault waiting for the first caller who
     // forgets. That is the whole of what makes this safe to hand out.
-    static std::unique_ptr<GgufModel> load_metadata(const std::string& path);
+    //
+    // The signature check, and `trust_options`, are `load`'s.
+    static std::unique_ptr<GgufModel> load_metadata(const std::string& path, const trust::Options& trust_options = {});
 
     // What the weights occupy, summed over every tensor -- the same on a `load_metadata` model, which is
     // what it is for: the size to pass to Device::open(spec, weight_bytes) before choosing where to load.

@@ -1,6 +1,8 @@
 #include "loom/core/gguf_model.h"
+#include "loom/core/model_trust.h"
 #include "loom/core/graph_topology.h"
 #include "loom/loom_errors.h"
+#include "utf8_path.h"
 
 #include <ggml-alloc.h>
 
@@ -233,7 +235,7 @@ ggml_backend_buffer_t alloc_tensors(ggml_backend_buffer_type_t buft, const std::
 
 } // namespace
 
-std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends backends) {
+std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends backends, const trust::Options& trust_options) {
     // The weights go on the PRIMARY backend and nowhere else. When a scheduler later runs part of the
     // graph on the CPU, it is the scheduler that makes the host-side copies of whatever weights that
     // part reads -- an arrangement this loader neither knows nor needs to know about (BACKLOG.md P4.7).
@@ -244,6 +246,8 @@ std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends bac
     // Parse the GGUF container with no_alloc=true: this populates meta_ctx_ with correctly-shaped
     // ggml_tensor structs but leaves their `data` pointers null -- we bind real storage ourselves below
     // via ggml_backend_alloc_ctx_tensors, so the exact same loader works when `backend` is a GPU backend.
+    // Who published it, before ggml's parser reads a byte (ADR-148).
+    trust::check_file(path, "GgufModel::load", trust_options);
     ggml_context* raw_meta_ctx = nullptr;
     gguf_init_params gguf_params{/*no_alloc=*/true, /*ctx=*/&raw_meta_ctx};
     gguf_context* raw_gguf_ctx = gguf_init_from_file(path.c_str(), gguf_params);
@@ -356,7 +360,7 @@ std::unique_ptr<GgufModel> GgufModel::load(const std::string& path, Backends bac
     if (model->repack_buf_) ggml_backend_buffer_set_usage(model->repack_buf_.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     model->weights_buf_.reset(buf);
 
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(utf8_path(path), std::ios::binary);
     if (!file) {
         throw LoadError("GgufModel::load: failed to reopen '" + path + "' to read tensor data");
     }
@@ -482,13 +486,14 @@ size_t GgufModel::weight_bytes() const {
     return total;
 }
 
-std::unique_ptr<GgufModel> GgufModel::load_metadata(const std::string& path) {
+std::unique_ptr<GgufModel> GgufModel::load_metadata(const std::string& path, const trust::Options& trust_options) {
     auto model = std::unique_ptr<GgufModel>(new GgufModel());
 
     // The identical parse `load` opens with, and then it stops. `no_alloc=true` gives correctly-shaped
     // `ggml_tensor` structs with null `data`, which is all the KV accessors and `ModelContract::read`
     // ever look at -- they read the gguf context, not the tensors. What is skipped is the backend
     // buffer and the streaming loop, which is the entire cost.
+    trust::check_file(path, "GgufModel::load_metadata", trust_options);  // ADR-148; the load that follows reuses the result
     ggml_context* raw_meta_ctx = nullptr;
     gguf_init_params gguf_params{/*no_alloc=*/true, /*ctx=*/&raw_meta_ctx};
     gguf_context* raw_gguf_ctx = gguf_init_from_file(path.c_str(), gguf_params);
@@ -755,7 +760,7 @@ ggml_tensor* GgufModel::plain_copy(ggml_tensor* w) {
     }
     ggml_backend_buffer_set_usage(buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     std::vector<uint8_t> bytes(ggml_nbytes(w));
-    std::ifstream file(path_, std::ios::binary);
+    std::ifstream file(utf8_path(path_), std::ios::binary);
     file.seekg(static_cast<std::streamoff>(r.file_offset));
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!file) {
@@ -800,7 +805,7 @@ ggml_tensor* GgufModel::primary_copy(ggml_tensor* w) {
     }
     ggml_backend_buffer_set_usage(buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     std::vector<uint8_t> bytes(ggml_nbytes(w));
-    std::ifstream file(path_, std::ios::binary);
+    std::ifstream file(utf8_path(path_), std::ios::binary);
     file.seekg(static_cast<std::streamoff>(r.file_offset));
     file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     if (!file) {

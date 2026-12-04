@@ -39,10 +39,24 @@ cannot assume.
   whole loop, as `Model.transcribe` in loom-py. `decodeAudio(file, model.sampleRate)` decodes and
   resamples with the browser's own decoder.
 * `model.text2speech.infer(text, {voice, language, seed, steps, inputs})` and `.stream(...)`. A file with
-  a vocabulary front end takes text. A phoneme-input file (Kokoro, VITS, Paradee) needs `phonemes: "..."`
-  or `phonemize: async (text, language) => ipa`, because loom-py's phonemisers are Python. `voice` is a
-  name from `model.voices`, or `await model.loadVoice(url)` for a model that takes voice files.
+  a vocabulary front end takes text. A phoneme-input file that carries its rule-based phonemizer
+  (`model.hasPhonemizer`, ADR-145) takes text too: the engine runs the file's script in `language`, one of
+  `model.contract.languages`, and the door warns about text it could not read (digits, symbols).
+  `model.phonemize(text, language)` returns `{ipa, dropped}`, and `model.setLexicon({word: ipa}, {language})`
+  adds entries to it. A phoneme-input file without one (Kokoro, VITS, Paradee) needs `phonemes: "..."` or
+  `phonemize: async (text, language) => ipa`, because loom-py's phonemisers are Python; a `phonemize` callback
+  also overrides a file's own. `voice` is a name from `model.voices`, or `await model.loadVoice(url)` for a
+  model that takes voice files.
 * `model.call(fn, inputs)`: the raw driver call, as `model.infer` in loom-py.
+
+## Signed model files
+
+The engine checks a model file against its detached signature before reading it, as natively (ADR-148).
+`loadModel(url)` and `loadVoice(url)` fetch `<url>.sig` beside the file when it exists. For a model given as
+bytes, pass `signature` (bytes, a URL or a path). `init({trustedKeys})` gives the engine keys to trust: a
+trusted_keys file's text, or its `ed25519 <base64 key> name` lines. By default only files signed by a trusted key load;
+`init({env: {LOOM_VERIFY: "warn"}})` also loads an unsigned file, with a warning, and still refuses one that
+fails its signature.
 
 ## Building
 
@@ -70,7 +84,10 @@ offers only SwiftShader, which has no `shader-f16`, so ggml-webgpu declines it a
 on its CPU there; `--headful` on a desktop uses the real GPU.
 
 CI needs no model: `web/test/smoke.mjs` runs `tests/fixtures/make_gru_sweep_gguf.py`'s GRU and LSTM drivers
-against the float64 references in the file, in both builds.
+against the float64 references in the file, in both builds, and `web/test/phonemizer.mjs` takes text through
+the toy phonemizer voice that `tests/fixtures/make_rule_based_phonemizer_gguf.py` writes as its fifth file.
+`web/test/trust.mjs` loads `tests/fixtures/make_signed_gguf.py`'s signed, unsigned and tampered files under each
+policy.
 
 The demo page is `web/demo/index.html`; serve the `web/` directory (`python -m http.server -d web`) and
 open `/demo/`.
