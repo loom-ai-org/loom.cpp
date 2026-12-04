@@ -45,8 +45,7 @@ const std::vector<Declared> kDeclared = {
     {"[[BOM]]", {1, 2}, 3, "uppercase fallback in a span: B, O, M are not phones"},
     {"[[b\u00E3o]]", {1, 11, 0, 21, 2}, 1, "NFD split in a span: precomposed a-tilde is not a phone"},
     {"[[BA\u0303O]]", {1, 29, 2}, 3, "uppercase fallback in a span: B, A, O are not phones"},
-    // phoonnx gives [1, 11, 0, 21, 2], which drops the vowel: a known phoonnx defect, and the row may change.
-    {"[[B\u00C3O]]", {1, 2}, 3, "uppercase fallback in a span, and a known phoonnx defect in the reference"},
+    {"[[B\u00C3O]]", {1, 2}, 3, "uppercase fallback in a span, then the NFD split of the lowercase"},
 };
 
 // The `default` config's ids, by name.
