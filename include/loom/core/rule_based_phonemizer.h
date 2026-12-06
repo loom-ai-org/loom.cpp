@@ -13,8 +13,8 @@
 // Lua state is shared: calls from several threads run one at a time.
 //
 // A second host function runs a model of the same file (ADR-152): phonemizer_model(name, inputs) -> a number
-// or an array of numbers. `name` is an entry of `loom.phonemizer.models` and a top-level function of the
-// file's driver script. `inputs` is a table of named values, each a number or an array of numbers. The call
+// or an array of numbers. `name` is an entry of `loom.phonemizer.models` and a global function that the
+// file's driver script defines. `inputs` is a table of named values, each a number or an array of numbers. The call
 // runs on the bridge that `bind_models` gives. `loom.phonemizer.requires` lists the host functions the script
 // needs, and load refuses a file that names one this engine does not have.
 

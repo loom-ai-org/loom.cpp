@@ -55,9 +55,10 @@ The phonemizer's state gets a second host function, defined before the script ru
 
 `phonemizer_model(name, inputs) -> result`
 
-* `name` is an entry of `loom.phonemizer.models`. Each entry is the name of a top-level function of the file's
-  driver script (`model.driver_script`). The list is an allow-list: the script cannot call another function of the
-  driver, for example the voice's own `infer`.
+* `name` is an entry of `loom.phonemizer.models`. Each entry is the name of a global function in the driver's
+  state, which the file's driver script (`model.driver_script`) defines. The list is an allow-list: the script
+  cannot call a function that the list does not name, for example the voice's own `infer`. The file's author
+  writes the list and the driver, so the list is a declaration, not a security boundary.
 * `inputs` is a table of named values. Each value is a number or an array of numbers. They reach the driver
   function as `inputs.<name>`, as the arguments of `LoomLuaBridge::call` do.
 * `result` is a number or an array of numbers, as the driver function returns it. A result has no shape: the caller
@@ -74,7 +75,7 @@ file (ADR-003), next to the voice's own.
 
 `RuleBasedPhonemizer::load` reads the file's keys only, so it still runs on a metadata-only load. A host that runs
 models gives the phonemizer its bridge: `Tokenizer::bind_models(bridge)`. The bind refuses a listed name that is
-not a function of the driver script (`LoadError`). Until a host binds a bridge, a call of `phonemizer_model` is an
+not a global function of the driver's state (`LoadError`). Until a host binds a bridge, a call of `phonemizer_model` is an
 error that says so. A host with no weights gets that error, not a wrong reading.
 
 `loom_cli` and the web JS API bind in this change. loom-py binds in its own repository.
@@ -98,7 +99,7 @@ A file without the keys behaves as before.
 
 The change adds `tests/ci/test_phonemizer_model.cpp`, against a driver that runs no graph. It checks the values
 that go to a driver function and come back (an array, a number, a non-integer value), the five calls the engine
-refuses, the error before a bind, and the three files that load or the bind must refuse.
+refuses, each by its message, the error before a bind, and the three files that load or the bind must refuse.
 
 Not measured: a file with a real model behind the call. The rawi ensemble is the first candidate. Its driver
 function `infer(tokens)` returns T × 75 logits, and one line in the driver gives it the name and the input that the
