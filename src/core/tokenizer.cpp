@@ -77,6 +77,10 @@ void Tokenizer::set_lexicon(const std::string& lang,
     phonemizer_->set_lexicon(index, entries);
 }
 
+void Tokenizer::bind_models(LoomLuaBridge& bridge) const {
+    if (phonemizer_) phonemizer_->bind_models(bridge);
+}
+
 bool Tokenizer::valid() const {
     return spm_ || bpe_ || wordpiece_ || byte_ || supertonic_ || phoneme_ || ctc_ || f5_ || chatterbox_ ||
            pocket_tts_ || voxcpm_ || cosyvoice3_ || soprano_ || plamo_ || kale_tts_;

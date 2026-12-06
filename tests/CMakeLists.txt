@@ -1294,6 +1294,25 @@ add_test(NAME test_rule_based_phonemizer COMMAND test_rule_based_phonemizer)
 set_tests_properties(test_rule_based_phonemizer PROPERTIES LABELS ci)
 set_tests_properties(test_rule_based_phonemizer PROPERTIES FIXTURES_REQUIRED "rule_based_phonemizer_gguf_fixture;phoneme_vocab_gguf_fixture")
 
+# --- A phonemizer script that calls a model of its file through the driver (ADR-152). ---
+add_test(
+    NAME gen_phonemizer_model_gguf_fixture
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/make_phonemizer_model_gguf.py
+            ${LOOM_FIXTURE_DIR}/phonemizer_model_test.gguf
+            ${LOOM_FIXTURE_DIR}/phonemizer_model_requires.gguf
+            ${LOOM_FIXTURE_DIR}/phonemizer_model_twice.gguf
+            ${LOOM_FIXTURE_DIR}/phonemizer_model_absent.gguf
+)
+set_tests_properties(gen_phonemizer_model_gguf_fixture PROPERTIES LABELS ci)
+set_tests_properties(gen_phonemizer_model_gguf_fixture PROPERTIES FIXTURES_SETUP phonemizer_model_gguf_fixture)
+
+add_executable(test_phonemizer_model ci/test_phonemizer_model.cpp)
+target_link_libraries(test_phonemizer_model PRIVATE loom::engine)
+target_compile_definitions(test_phonemizer_model PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
+add_test(NAME test_phonemizer_model COMMAND test_phonemizer_model)
+set_tests_properties(test_phonemizer_model PROPERTIES LABELS ci)
+set_tests_properties(test_phonemizer_model PROPERTIES FIXTURES_REQUIRED phonemizer_model_gguf_fixture)
+
 # --- Qwen3 roadmap item: GQA (n_head_kv < n_head) regression test, verified against numpy before the
 #     real Qwen3-0.6B-Base checkpoint (16 query / 8 KV heads) depends on ATTENTION's broadcast path ---
 set(LOOM_E2E_GQA_REF_DIR ${LOOM_FIXTURE_DIR}/e2e_gqa_ref)

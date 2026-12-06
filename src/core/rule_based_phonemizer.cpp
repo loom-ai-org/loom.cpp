@@ -1,9 +1,11 @@
 #include "loom/core/rule_based_phonemizer.h"
 
+#include "loom/core/lua_bridge.h"
 #include "loom/core/unicode.h"
 #include "loom/loom_errors.h"
 #include "lua_sandbox.h"
 
+#include <algorithm>
 #include <cmath>
 
 extern "C" {
@@ -52,12 +54,58 @@ std::string pop_error(lua_State* L) {
     return message;
 }
 
+// The host functions a script can name in `loom.phonemizer.requires` (ADR-152).
+constexpr const char* kHostFunctions[] = {"phonemizer_data", "phonemizer_model"};
+
+// The table at `index` (absolute) as the named inputs of a driver call. False with `error` set for a name
+// that is not a string, or a value that is not a number or an array of numbers. Raises no Lua error.
+bool read_inputs(lua_State* L, int index, std::unordered_map<std::string, LoomLuaBridge::Value>& inputs,
+                 std::string& error) {
+    lua_pushnil(L);
+    while (lua_next(L, index) != 0) {
+        if (lua_type(L, -2) != LUA_TSTRING) {
+            error = "an input name is not a string";
+        } else if (lua_type(L, -1) == LUA_TNUMBER) {
+            inputs[lua_tostring(L, -2)] = static_cast<double>(lua_tonumber(L, -1));
+        } else if (lua_istable(L, -1)) {
+            std::vector<double> values(lua_objlen(L, -1));
+            for (size_t i = 0; i < values.size() && error.empty(); ++i) {
+                lua_rawgeti(L, -1, static_cast<int>(i + 1));
+                if (lua_type(L, -1) == LUA_TNUMBER) {
+                    values[i] = static_cast<double>(lua_tonumber(L, -1));
+                } else {
+                    error = std::string("input '") + lua_tostring(L, -3) + "' entry " + std::to_string(i + 1) +
+                            " is not a number";
+                }
+                lua_pop(L, 1);
+            }
+            if (error.empty()) inputs[lua_tostring(L, -2)] = std::move(values);
+        } else {
+            error = std::string("input '") + lua_tostring(L, -2) + "' is not a number or an array of numbers";
+        }
+        if (!error.empty()) {
+            lua_pop(L, 2);
+            return false;
+        }
+        lua_pop(L, 1);
+    }
+    return true;
+}
+
 } // namespace
 
 std::unique_ptr<RuleBasedPhonemizer> RuleBasedPhonemizer::load(const GgufModel& model) {
     if (!model.has_kv("loom.phonemizer.kind")) return nullptr;
     const std::string kind = model.kv_str("loom.phonemizer.kind");
     if (kind != "lua") throw LoadError("RuleBasedPhonemizer: loom.phonemizer.kind is '" + kind + "', not 'lua'");
+    if (model.has_kv("loom.phonemizer.requires")) {
+        for (const auto& name : model.kv_arr_str("loom.phonemizer.requires")) {
+            if (std::find(std::begin(kHostFunctions), std::end(kHostFunctions), name) == std::end(kHostFunctions)) {
+                throw LoadError("RuleBasedPhonemizer: the script requires the host function '" + name +
+                                "', which this engine does not have");
+            }
+        }
+    }
 
     std::unique_ptr<RuleBasedPhonemizer> self(new RuleBasedPhonemizer());
     self->languages_ = model.kv_arr_str("loom.text.languages");
@@ -74,6 +122,17 @@ std::unique_ptr<RuleBasedPhonemizer> RuleBasedPhonemizer::load(const GgufModel& 
     lua_pushlightuserdata(L, self.get());
     lua_pushcclosure(L, &RuleBasedPhonemizer::l_phonemizer_data, 1);
     lua_setglobal(L, "phonemizer_data");
+
+    if (model.has_kv("loom.phonemizer.models")) self->models_ = model.kv_arr_str("loom.phonemizer.models");
+    for (size_t i = 0; i < self->models_.size(); ++i) {
+        const auto first = self->models_.begin();
+        if (std::find(first, first + i, self->models_[i]) != first + i) {
+            throw LoadError("RuleBasedPhonemizer: model '" + self->models_[i] + "' is listed twice");
+        }
+    }
+    lua_pushlightuserdata(L, self.get());
+    lua_pushcclosure(L, &RuleBasedPhonemizer::l_phonemizer_model, 1);
+    lua_setglobal(L, "phonemizer_model");
 
     const std::string script = model.kv_str("loom.phonemizer.script");
     if (lua_sandbox::load_sandboxed_chunk(L, script, "=loom.phonemizer.script") != 0 ||
@@ -102,6 +161,58 @@ int RuleBasedPhonemizer::l_phonemizer_data(lua_State* L) {
     } else {
         lua_pushlstring(L, data->data(), data->size());
     }
+    return 1;
+}
+
+void RuleBasedPhonemizer::bind_models(LoomLuaBridge& bridge) {
+    for (const auto& name : models_) {
+        if (!bridge.has_function(name)) {
+            throw LoadError("RuleBasedPhonemizer: model '" + name +
+                            "' of loom.phonemizer.models is not a function of the driver script");
+        }
+    }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    bridge_ = &bridge;
+}
+
+int RuleBasedPhonemizer::l_phonemizer_model(lua_State* L) {
+    const auto* self = static_cast<const RuleBasedPhonemizer*>(lua_touserdata(L, lua_upvalueindex(1)));
+    luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    // lua_error runs no destructor, so every C++ object of the call is in this block.
+    bool failed = false;
+    {
+        const std::string name = lua_tostring(L, 1);
+        std::string error;
+        std::unordered_map<std::string, LoomLuaBridge::Value> inputs;
+        LoomLuaBridge::Value result;
+        if (std::find(self->models_.begin(), self->models_.end(), name) == self->models_.end()) {
+            error = "'" + name + "' is not in loom.phonemizer.models";
+        } else if (self->bridge_ == nullptr) {
+            error = "the host gave '" + name + "' no driver to run on";
+        } else if (read_inputs(L, 2, inputs, error)) {
+            try {
+                result = self->bridge_->call(name, inputs);
+            } catch (const std::exception& e) {
+                error = e.what();
+            }
+        }
+        if (!error.empty()) {
+            error = "phonemizer_model: " + error;
+            lua_pushlstring(L, error.data(), error.size());
+            failed = true;
+        } else if (const double* number = std::get_if<double>(&result)) {
+            lua_pushnumber(L, *number);
+        } else {
+            const auto& values = std::get<std::vector<double>>(result);
+            lua_createtable(L, static_cast<int>(values.size()), 0);
+            for (size_t i = 0; i < values.size(); ++i) {
+                lua_pushnumber(L, values[i]);
+                lua_rawseti(L, -2, static_cast<int>(i + 1));
+            }
+        }
+    }
+    if (failed) return lua_error(L);
     return 1;
 }
 

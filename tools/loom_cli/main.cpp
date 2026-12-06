@@ -1513,7 +1513,13 @@ int main(int argc, char** argv) {
                 // A file that carries its phonemizer (ADR-145) takes TEXT here, in --language or the
                 // file's first language.
                 std::string phonemes = prompt_text;
+                // A phonemizer that calls models of the file (ADR-152) runs them on a session of its own.
+                std::unique_ptr<loom::Session> phonemizer_session;
                 const auto tokenizer = loom::Tokenizer::load(*model);
+                if (model->has_kv("loom.phonemizer.models")) {
+                    phonemizer_session = std::make_unique<loom::Session>(*model, backends);
+                    tokenizer->bind_models(phonemizer_session->bridge());
+                }
                 if (tokenizer->has_phonemizer()) {
                     const auto result = tokenizer->phonemize(prompt_text, language_name);
                     phonemes = result.ipa;

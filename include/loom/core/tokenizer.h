@@ -66,6 +66,9 @@ public:
     bool has_phonemizer() const { return phonemizer_ != nullptr; }
     RuleBasedPhonemizer::Result phonemize(const std::string& text, const std::string& lang = std::string{}) const;
     void set_lexicon(const std::string& lang, const std::vector<std::pair<std::string, std::string>>& entries) const;
+    // Gives the file's phonemizer the bridge that runs the models it calls (ADR-152). Nothing to do for a
+    // file without a phonemizer. Throws LoadError when a declared model is not a function of the driver.
+    void bind_models(LoomLuaBridge& bridge) const;
 
 private:
     Tokenizer();
