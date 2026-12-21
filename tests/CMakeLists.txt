@@ -2040,6 +2040,13 @@ add_test(NAME test_gru_sweep COMMAND test_gru_sweep)
 set_tests_properties(test_gru_sweep PROPERTIES LABELS ci)
 set_tests_properties(test_gru_sweep PROPERTIES FIXTURES_REQUIRED gru_sweep_gguf_fixture)
 
+# A Device's own CPU thread count, kept through a recurrent sweep (ADR-153). Reuses the GRU sweep's fixture.
+add_executable(test_device_cpu_threads ci/test_device_cpu_threads.cpp)
+target_link_libraries(test_device_cpu_threads PRIVATE loom::engine)
+target_compile_definitions(test_device_cpu_threads PRIVATE LOOM_TEST_FIXTURE_DIR="${LOOM_FIXTURE_DIR}")
+add_test(NAME test_device_cpu_threads COMMAND test_device_cpu_threads)
+set_tests_properties(test_device_cpu_threads PROPERTIES LABELS ci FIXTURES_REQUIRED gru_sweep_gguf_fixture)
+
 # --- `loom.seed_kv`: a saved attention state written into a module's KV cache (ADR-043). A bare
 #     two-layer ATTENTION module whose q/k/v are inputs, so the seeded rows alone decide the output. ---
 add_test(NAME gen_seed_kv_gguf_fixture

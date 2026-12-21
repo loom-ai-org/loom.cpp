@@ -49,6 +49,10 @@ struct Backends {
     // peer-to-peer path, so a copy between two discrete backends goes through host memory in both
     // directions -- four transfers where falling back to the CPU costs two.
     std::vector<ggml_backend_t> assists;
+    // The thread count the Device that owns these gave its CPU backends when it opened (Device::cpu_threads),
+    // and what a ScopedCpuThreads on one of them puts back when it ends. 0 when the backends are not a
+    // Device's, or the Device left ggml's own count: the guard then goes back to `default_cpu_thread_count()`.
+    int cpu_threads = 0;
 
     Backends() = default;
     // Implicit on purpose. Every call site that passed a bare `ggml_backend_t` before this existed --
@@ -151,9 +155,14 @@ int recurrent_cpu_thread_count();
 
 class CpuThreadPool;
 
-// The CPU backend's thread count set to `n` for this object's lifetime, then put back to the engine's own
-// (`default_cpu_thread_count()`, or ggml's default where that is 0). A no-op on any backend that is not a
-// CPU, or for n <= 0.
+// The CPU backend's thread count set to `n` for this object's lifetime, then put back to `restore`: the
+// count the backend's Device gave it (`Backends::cpu_threads`). A `restore` of 0 means the engine's own,
+// `default_cpu_thread_count()` read when the guard ends, or ggml's default where that is 0. A no-op on any
+// backend that is not a CPU, or for n <= 0.
+//
+// Pass the Device's count where there is one. Re-reading the environment instead made a count the host
+// set for one Device's open, `LOOM_N_THREADS=1` around a VAD's load, last only until that model's first
+// recurrent sweep: from then on it ran on every core (loom.cpp#164, ADR-153).
 //
 // At n == 1 it also takes the backend's persistent pool off it (ADR-146) for its lifetime: a one-thread
 // compute on a pool still takes the pool's mutex and wakes its workers, and a disposable pool of one
@@ -161,19 +170,21 @@ class CpuThreadPool;
 // with the pool attached.
 class ScopedCpuThreads {
 public:
-    ScopedCpuThreads(ggml_backend_t backend, int n);
+    ScopedCpuThreads(ggml_backend_t backend, int n, int restore = 0);
     ~ScopedCpuThreads();
     ScopedCpuThreads(const ScopedCpuThreads&) = delete;
     ScopedCpuThreads& operator=(const ScopedCpuThreads&) = delete;
 
 private:
     ggml_backend_t backend_ = nullptr;
+    int restore_ = 0;
     CpuThreadPool* detached_ = nullptr;
 };
 
-// Whether a Device opened right now gives each CPU backend a persistent threadpool (ADR-146): by default
-// when it runs more than 8 threads (`default_cpu_thread_count()`), whatever the count with
-// `LOOM_CPU_POOL=1`, never with `LOOM_CPU_POOL=0`, and never at one thread, which has no workers to keep.
+// Whether a Device opened right now, with no thread count of its own, gives each CPU backend a persistent
+// threadpool (ADR-146): by default when it runs more than 8 threads (`default_cpu_thread_count()`), whatever
+// the count with `LOOM_CPU_POOL=1`, never with `LOOM_CPU_POOL=0`, and never at one thread, which has no
+// workers to keep. A Device given `n_threads` decides the same way at that count.
 // Exposed so a host can report it and a test can check it.
 //
 // Without a pool, ggml's CPU backend creates its N - 1 workers at every graph compute and joins them at
@@ -268,13 +279,26 @@ public:
     // the 16.8 GB talker resident and the 4.3 GB codec loaded beside it.
     //
     // 0 means "unknown" and behaves exactly as open(spec).
-    static Device open(const std::string& spec, size_t weight_bytes);
+    //
+    // `n_threads` is how many threads the Device's CPU backends run with: the CPU itself on a CPU Device,
+    // the CPU fallback on any other (ADR-153). The argument first, then `$LOOM_N_THREADS`, then this
+    // machine's physical core count, read once, here: the count stays the Device's for its lifetime, and
+    // whatever the environment says later does not change it. 0 means "not given"; a negative count
+    // throws. `Device::open("cpu", 0, 1)` is a CPU Device on one thread.
+    //
+    // Why a host wants one per Device: a voice assistant runs a VAD, a wake word and a speech recognizer
+    // in one process. The first two are graphs of microseconds, and at every core they wait at ggml's
+    // barrier for the slowest thread: with one core busy elsewhere, Silero VAD on a Raspberry Pi 4 went
+    // from 3.2% of real time on one thread to 93.9% on four (loom.cpp#164). The recognizer wants the cores.
+    static Device open(const std::string& spec, size_t weight_bytes, int n_threads = 0);
 
     Backends backends() const {
         std::vector<ggml_backend_t> assist_handles;
         assist_handles.reserve(assists_.size());
         for (const ggml_backend_ptr& assist : assists_) assist_handles.push_back(assist.get());
-        return {primary_.get(), std::move(assist_handles), fallback_.get()};
+        Backends out{primary_.get(), std::move(assist_handles), fallback_.get()};
+        out.cpu_threads = cpu_threads_;
+        return out;
     }
     // The selected device's ggml name and human-readable description -- what a host prints to say what
     // it is actually running on.
@@ -285,6 +309,9 @@ public:
     // had free and what was needed. A host should surface it: the caller asked for the best device and
     // got a slower one, which nothing else tells them.
     const std::string& selection_note() const { return selection_note_; }
+    // How many threads this Device's CPU backends run with (see open's `n_threads`), or 0 where it left
+    // ggml's own count: no argument, no `$LOOM_N_THREADS`, and a topology this build could not read.
+    int cpu_threads() const { return cpu_threads_; }
 
     Device(Device&&) = default;
     Device& operator=(Device&&) = default;
@@ -304,6 +331,7 @@ private:
     std::string name_;
     std::string description_;
     std::string selection_note_;
+    int cpu_threads_ = 0;
     // One per CPU backend above, when persistent_cpu_threadpool(). Declared after the backends so it is
     // destroyed BEFORE them: a pool leaves the fork registry before the backend it names is freed.
     std::vector<std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter>> cpu_pools_;
