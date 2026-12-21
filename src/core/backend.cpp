@@ -592,17 +592,16 @@ int physical_core_count() {
 //
 // `ggml` defaults to `GGML_DEFAULT_N_THREADS` -- **4, whatever the machine has** (`ggml.h:232`) -- so
 // loom ran a 24-core workstation on four cores and said nothing about it. As of P4.30b the default is
-// this machine's physical core count instead, and `$LOOM_N_THREADS` overrides that.
+// this machine's physical core count instead, and `$LOOM_N_THREADS` overrides that; as of ADR-153 a
+// Device's own `n_threads` overrides both, and `n` is what Device::open resolved.
 //
 // Set through the REGISTRY's proc address rather than by calling `ggml_backend_cpu_set_n_threads`,
 // which lives inside the CPU backend and is therefore unlinkable in the `GGML_BACKEND_DL` build the
 // wheels ship (ADR-009) -- the same reason `tests/support/cpu_backend.h` exists. A backend that does
 // not export it (every GPU one) is left alone, which is correct: their parallelism is not a host
 // thread count.
-void apply_cpu_threads(ggml_backend_t backend) {
-    if (backend == nullptr) return;
-    const int n = default_cpu_thread_count();
-    if (n <= 0) return;
+void apply_cpu_threads(ggml_backend_t backend, int n) {
+    if (backend == nullptr || n <= 0) return;
 
     ggml_backend_dev_t dev = ggml_backend_get_device(backend);
     if (dev == nullptr) return;
@@ -768,19 +767,19 @@ void after_fork_in_parent() {
 void after_fork_in_child() { pool_registry_mutex().unlock(); }
 #endif
 
-// A pool for `backend` when it is a CPU backend and pool_wanted says so at its thread count; null
-// otherwise, including when the CPU registry does not export the entry points.
-std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter> make_cpu_pool(ggml_backend_t backend) {
+// A pool of `n` threads for `backend` when it is a CPU backend and pool_wanted says so at that count;
+// null otherwise, including when the CPU registry does not export the entry points.
+std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter> make_cpu_pool(ggml_backend_t backend, int n) {
 #if defined(__EMSCRIPTEN__)
     // The browser build keeps ggml's disposable pool: it has one thread without pthreads, and with them
     // its workers come from emscripten's own pool. Not measured there.
     (void)backend;
+    (void)n;
     return nullptr;
 #else
     if (backend == nullptr) return nullptr;
     ggml_backend_dev_t dev = ggml_backend_get_device(backend);
     if (dev == nullptr || ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_CPU) return nullptr;
-    const int n = default_cpu_thread_count();
     if (!pool_wanted(n)) return nullptr;
     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
     if (reg == nullptr) return nullptr;
@@ -823,11 +822,12 @@ std::unique_ptr<CpuThreadPool, CpuThreadPoolDeleter> make_cpu_pool(ggml_backend_
 
 } // namespace
 
-ScopedCpuThreads::ScopedCpuThreads(ggml_backend_t backend, int n) {
+ScopedCpuThreads::ScopedCpuThreads(ggml_backend_t backend, int n, int restore) {
     auto set = cpu_thread_setter(backend);
     if (set == nullptr || n <= 0) return;
     set(backend, n);
     backend_ = backend;
+    restore_ = restore;
     if (n != 1) return;
     std::lock_guard<std::mutex> lock(pool_registry_mutex());
     for (CpuThreadPool* p : pool_registry()) {
@@ -840,7 +840,8 @@ ScopedCpuThreads::ScopedCpuThreads(ggml_backend_t backend, int n) {
 
 ScopedCpuThreads::~ScopedCpuThreads() {
     if (backend_ == nullptr) return;
-    const int n = default_cpu_thread_count();
+    // ggml has no getter for a backend's count, so the one to put back has to come from its Device.
+    const int n = restore_ > 0 ? restore_ : default_cpu_thread_count();
     cpu_thread_setter(backend_)(backend_, n > 0 ? n : GGML_DEFAULT_N_THREADS);
     if (detached_ != nullptr) {
         std::lock_guard<std::mutex> lock(pool_registry_mutex());
@@ -885,7 +886,13 @@ std::vector<DeviceInfo> available_devices() {
 
 Device Device::open(const std::string& spec) { return open(spec, 0); }
 
-Device Device::open(const std::string& spec, size_t weight_bytes) {
+Device Device::open(const std::string& spec, size_t weight_bytes, int n_threads) {
+    // Checked before anything is initialized. 0 is "not given", as it is for weight_bytes; a negative
+    // count is a host's bug, unlike a junk $LOOM_N_THREADS, which falls through as a typo would.
+    if (n_threads < 0) {
+        throw Error("loom::Device: n_threads is " + std::to_string(n_threads) +
+                    " -- give a positive thread count, or 0 for the engine's own");
+    }
     ensure_backends_loaded();
 
     // Explicit argument, else the environment, else autodetection -- the resolution order this project
@@ -982,8 +989,15 @@ Device Device::open(const std::string& spec, size_t weight_bytes) {
     // graph checks the kernel's reset count around itself.
     gpu_reset_watch::arm(device.description_);
     if (!note.empty()) device.selection_note_ = "'auto' chose " + device.name_ + ": " + note;
-    apply_cpu_threads(device.primary_.get());
-    if (auto pool = make_cpu_pool(device.primary_.get())) device.cpu_pools_.push_back(std::move(pool));
+    // Resolved once and kept: a ScopedCpuThreads puts back this count, not whatever the environment
+    // says by then (ADR-153).
+    device.cpu_threads_ = n_threads > 0 ? n_threads : default_cpu_thread_count();
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    device.cpu_threads_ = 1;  // see default_cpu_thread_count: a second thread cannot be made here
+#endif
+    apply_cpu_threads(device.primary_.get(), device.cpu_threads_);
+    if (auto pool = make_cpu_pool(device.primary_.get(), device.cpu_threads_))
+        device.cpu_pools_.push_back(std::move(pool));
 
     // The CPU comes along whenever the primary is not one, and it is not optional: see backend.h for why
     // a device backend can never run this engine's ggml_map_custom nodes. ggml_backend_sched additionally
@@ -994,8 +1008,9 @@ Device Device::open(const std::string& spec, size_t weight_bytes) {
         if (!device.fallback_) {
             throw Error("loom::Device: the CPU fallback backend failed to initialize");
         }
-        apply_cpu_threads(device.fallback_.get());
-        if (auto pool = make_cpu_pool(device.fallback_.get())) device.cpu_pools_.push_back(std::move(pool));
+        apply_cpu_threads(device.fallback_.get(), device.cpu_threads_);
+        if (auto pool = make_cpu_pool(device.fallback_.get(), device.cpu_threads_))
+            device.cpu_pools_.push_back(std::move(pool));
 
         // Host-memory accelerators join the chain between the primary and the CPU, but ONLY when the
         // primary has its own memory. Two reasons for that condition, both in Backends::assists: a

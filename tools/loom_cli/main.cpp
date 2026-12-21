@@ -75,6 +75,8 @@ void print_usage(const char* argv0) {
                   "                                `n_steps`, styletts2's `diffusion_steps`, or\n"
                   "                                `sample_rate=N` for a model that declares none\n"
                   "  --device <auto|cpu|gpu|NAME>  where to run (default: auto, or $LOOM_DEVICE)\n"
+                  "  --threads N                   CPU threads (default: $LOOM_N_THREADS, else the\n"
+                  "                                physical cores)\n"
                   "  --list-devices                print the devices this build can reach, and exit\n"
                   "\n"
                   "  $LOOM_PROFILE=1               time every graph node and print a per-op breakdown\n"
@@ -889,6 +891,7 @@ int main(int argc, char** argv) {
     std::string codes_out;
     loom::text::GenerateOptions gen_opts;
     std::string device_spec;
+    int n_threads = 0;  // `--threads`; 0 leaves it to Device::open
     bool list_devices = false;
     // Where a model whose answer is AUDIO writes it. Empty means the old behaviour -- print what the
     // file declares and stop -- so no existing invocation changes.
@@ -996,6 +999,12 @@ int main(int argc, char** argv) {
             extra_inputs.push_back({spec.substr(0, eq), read_number_spec(spec.substr(eq + 1)), false});
         } else if (arg == "--device" && i + 1 < argc) {
             device_spec = argv[++i];
+        } else if (arg == "--threads" && i + 1 < argc) {
+            n_threads = std::stoi(argv[++i]);
+            if (n_threads <= 0) {
+                std::fprintf(stderr, "--threads takes a positive count, got '%s'\n", argv[i]);
+                return 2;
+            }
         } else if (arg == "--list-devices") {
             list_devices = true;
         } else if (arg == "-h" || arg == "--help") {
@@ -1026,7 +1035,7 @@ int main(int argc, char** argv) {
     try {
         // With the weights' size, so that "auto" passes over a device that cannot hold them.
         const size_t weight_bytes = loom::GgufModel::load_metadata(model_path)->weight_bytes();
-        device = std::make_unique<loom::Device>(loom::Device::open(device_spec, weight_bytes));
+        device = std::make_unique<loom::Device>(loom::Device::open(device_spec, weight_bytes, n_threads));
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
