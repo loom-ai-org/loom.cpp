@@ -168,6 +168,8 @@ loom.phonemizer.ruleset      str    the version and revisions of the rules the f
 loom.phonemizer.phonemes.<code> str[] optional: the phoneme set the data of <code> can emit
 loom.phonemizer.identity     str    optional: JSON, the phonemizer identity of each language
 loom.phonemizer.unsupported  str[]  optional: source rules the file does not run
+loom.phonemizer.models       str[]  optional: the driver functions the phonemizer script can call (ADR-152)
+loom.phonemizer.requires     str[]  optional: the host functions the script needs; load refuses an unknown one
 loom.tts.default_steps       u32    sampler steps when the caller names none
 loom.tts.voices              str[]  named styles the file carries
                                     (loom.default_style.{ttl,dp} is the one-voice case of this)

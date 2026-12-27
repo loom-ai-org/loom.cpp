@@ -163,6 +163,7 @@ public:
         if (model_->has_kv("model.driver_script")) driver_ = model_->kv_str("model.driver_script");
         if (!driver_.empty()) bridge_->load_script(driver_);
         tokenizer_ = loom::Tokenizer::load(*model_);
+        if (tokenizer_) tokenizer_->bind_models(*bridge_);
         chat_ = loom::ChatTemplate::load(*model_);
     }
 
