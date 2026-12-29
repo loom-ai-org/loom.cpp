@@ -27,6 +27,13 @@ if(LOOM_GGML_VC4)
     add_subdirectory(backends/ggml-vc4)
 endif()
 
+# The XDNA 2 NPU of AMD's Strix / Strix Halo / Krackan processors as an accelerator beside the CPU. Off by
+# default; elsewhere on x86-64 Linux it builds and reports no device.
+option(LOOM_GGML_XDNA2 "Build ggml-xdna2, the AMD XDNA 2 NPU backend (x86-64 Linux)" OFF)
+if(LOOM_GGML_XDNA2)
+    add_subdirectory(backends/ggml-xdna2)
+endif()
+
 add_library(loom_engine
     src/core/backend.cpp
     src/core/gguf_model.cpp
@@ -145,6 +152,9 @@ target_include_directories(loom_engine PRIVATE $<BUILD_INTERFACE:${ggml_SOURCE_D
 # GGML_BACKEND_DL module (src/core/backend.cpp, ensure_backends_loaded).
 if(LOOM_GGML_VC4 AND NOT GGML_BACKEND_DL)
     target_compile_definitions(loom_engine PRIVATE LOOM_GGML_VC4_LINKED=1)
+endif()
+if(LOOM_GGML_XDNA2 AND NOT GGML_BACKEND_DL)
+    target_compile_definitions(loom_engine PRIVATE LOOM_GGML_XDNA2_LINKED=1)
 endif()
 
 if(LOOM_BUILD_TOOLS)

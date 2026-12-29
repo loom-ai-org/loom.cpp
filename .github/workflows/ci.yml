@@ -67,8 +67,9 @@ jobs:
 
       # LOOM_GGML_VC4 defaults ON only on 32-bit ARM Linux. ON here so the Pi Zero QPU backend still
       # compiles, and test_vc4_backend_cpu_only checks loom registers it, on a machine with no board.
+      # LOOM_GGML_XDNA2 is OFF everywhere by default, and ON here for the same reason.
       - name: Configure
-        run: cmake -B build -DLOOM_GGML_VC4=ON
+        run: cmake -B build -DLOOM_GGML_VC4=ON -DLOOM_GGML_XDNA2=ON
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
