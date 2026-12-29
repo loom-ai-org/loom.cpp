@@ -96,6 +96,7 @@ build/tools/loom_cli/loom_cli --device XDNA2 --model model-q8_0.gguf --wav audio
 ```
 
 The NPU runs the large products of Q8_0 weights and the CPU runs the rest, so the model must be a Q8_0 one.
+It needs shared libraries, which is the default: a fully static build finds no NPU.
 Your user needs read and write access to `/dev/accel/accel0` (the `render` group on most distributions).
 `GGML_XDNA2_STATS=1` prints what the NPU did when the program ends
 ([ADR-154](adrs/adr-154-the-xdna2-npu-is-an-accelerator-beside-the-cpu.md)).

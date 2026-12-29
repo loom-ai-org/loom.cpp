@@ -1,6 +1,8 @@
 // A stand-in for the amdxdna driver and the NPU behind it, for LD_PRELOAD: /dev/accel holds one device, and a
-// command is run by reading the patched instruction stream (kernels/) the way the array does and doing the
-// product it describes in BFP16. So tests/gate/test_xdna2_backend tests the whole backend with no NPU.
+// command does the BFP16 product that its shape header and buffer addresses describe. It is not a model of the
+// array: the lengths, repeats and strides in the instruction stream (kernels/) are held to what that shape
+// needs, and a command with a wrong one fails. The NPU does not see the CPU's caches, so its memory here is a
+// copy that only SYNC_BO moves data to and from. Timing, and the program itself, need the real one.
 //
 // Like the real driver it serves only the process that opened the device: any request on an inherited one
 // fails, and from then on every command of every process does. XDNA2_FAKE_FAIL makes commands time out.
@@ -24,7 +26,8 @@ constexpr uint64_t SHARED_AT = 0x200000000, HEAP_AT = 0x100000000, DDR = 0x80000
 struct Object { uint64_t offset, size, address; };
 struct Npu {
     pid_t owner;
-    uint8_t * memory;
+    uint8_t * memory;  // as the CPU sees it
+    uint8_t * device;  // as the NPU does
     uint64_t used = 4096, heap_used = 0, heap = 0;
     std::map<uint32_t, Object> objects;
 };
@@ -42,17 +45,25 @@ template <typename F> F next(F, const char * name) { return reinterpret_cast<F>(
 
 float value(const uint8_t * block, int64_t i) { return std::ldexp(float(int8_t(block[1 + i])), int(block[0]) - 133); }
 
-// One group: up to 512 rows, from the 24 transfers that start at `t`.
-void product(const Npu & d, const uint8_t * t) {
+// One group: up to 512 rows, from the 24 transfers that start at `t`. False if they do not fit the shape.
+bool product(const Npu & d, const uint8_t * t) {
     const auto word = [](const uint8_t * p) { uint32_t v; std::memcpy(&v, p, 4); return v; };
     const auto target = [&](int transfer) {
         const uint8_t * p = t + transfer * 148;
         uint64_t a;
         std::memcpy(&a, p + 16 + (word(p + 72) - word(p + 8)), 8);
-        return d.memory + (a - DDR - SHARED_AT);
+        return d.device + (a - DDR - SHARED_AT);
     };
     const uint8_t * shape = target(0);
     const int64_t kt = word(shape), k = kt * TILE, n = int64_t(word(shape + 4)) * N_ALIGN, tiles = word(shape + 12) + 1, rows = tiles * TILE;
+    const auto field = [&](int transfer, int at) { return int64_t(word(t + transfer * 148 + at)); };
+    bool fits = word(shape + 16) == 1;  // weights in BFP16
+    for (int i = 4; i < 8; i++)         // a plane of 16 rows of each tile, sent once for every 512 outputs
+        fits &= field(i, 16) == rows / 4 * k / 8 * 9 / 4 && (field(i, 140) >> 16 & 0xff) == n / N_ALIGN - 1;
+    for (int i = 8; i < 16; i++) fits &= field(i, 16) == k * n / 8 / 8 * 9 / 4;
+    for (int i = 16; i < 24; i++)  // rows of n / 8 floats, n floats apart
+        fits &= field(i, 16) == rows * n / 8 && (field(i, 32) & 0xfffff) == n - 1 && (field(i, 32) >> 20 & 0x3ff) == rows;
+    if (!fits) return false;
     std::vector<float> a(size_t(rows * k)), w(static_cast<size_t>(k));
     for (int64_t m = 0; m < rows; m++)
         for (int64_t j = 0; j < k; j++)
@@ -73,6 +84,7 @@ void product(const Npu & d, const uint8_t * t) {
             out[m * n + in_col] = sum;
         }
     }
+    return true;
 }
 
 int request(Npu & d, unsigned long rq, void * arg) {
@@ -112,15 +124,25 @@ int request(Npu & d, unsigned long rq, void * arg) {
             uint8_t * command = d.memory + d.objects.at(uint32_t(static_cast<uapi::exec_cmd *>(arg)->cmd_handles)).offset;
             uint32_t p[5], state = 4;
             std::memcpy(p, command, sizeof(p));
-            const uint8_t * text = d.memory + d.heap + ((uint64_t(p[3]) << 32 | p[2]) - HEAP_AT);
+            const uint8_t * text = d.device + d.heap + ((uint64_t(p[3]) << 32 | p[2]) - HEAP_AT);
             constexpr size_t GROUP = Txn::BYTES - Txn::HEADER;
-            if (getenv("XDNA2_FAKE_FAIL") != nullptr) state = 8;
-            else
-                for (size_t at = Txn::HEADER; at < p[4]; at += GROUP) product(d, text + at);
+            uint32_t header[4];
+            std::memcpy(header, text, sizeof(header));
+            if (getenv("XDNA2_FAKE_FAIL") != nullptr || header[3] != p[4] || header[2] != (p[4] - Txn::HEADER) / GROUP * 5 * Txn::TRANSFERS) state = 8;
+            for (size_t at = Txn::HEADER; at < p[4] && state == 4; at += GROUP)
+                if (!product(d, text + at)) state = 8;
             std::memcpy(command, &state, 4);
             return 0;
         }
-        default: return 0;  // contexts, syncs and waits have nothing to do here
+        case uapi::SYNC_BO: {
+            const auto * y = static_cast<uapi::sync_bo *>(arg);
+            const Object & o = d.objects.at(y->handle);
+            if (y->offset + y->size > o.size) { errno = EINVAL; return -1; }
+            uint8_t * cpu = d.memory + o.offset + y->offset, * npu = d.device + o.offset + y->offset;
+            std::memcpy(y->direction == 0 ? npu : cpu, y->direction == 0 ? cpu : npu, y->size);
+            return 0;
+        }
+        default: return 0;  // contexts and waits have nothing to do here
     }
 }
 
@@ -128,9 +150,10 @@ int open_npu() {
     const int fd = memfd_create("xdna2", MFD_CLOEXEC);
     if (fd < 0 || ftruncate(fd, off_t(SPACE)) != 0) return -1;
     void * p = mmap(nullptr, SPACE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_NORESERVE, fd, 0);
-    if (p == MAP_FAILED) return -1;
+    void * q = mmap(nullptr, SPACE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED || q == MAP_FAILED) return -1;
     std::lock_guard<std::recursive_mutex> lock(mu);
-    open_devices[fd] = Npu{getpid(), static_cast<uint8_t *>(p), 4096, 0, 0, {}};
+    open_devices[fd] = Npu{getpid(), static_cast<uint8_t *>(p), static_cast<uint8_t *>(q), 4096, 0, 0, {}};
     return fd;
 }
 
@@ -161,6 +184,7 @@ int close(int fd) {
         const auto it = open_devices.find(fd);
         if (it != open_devices.end()) {
             munmap(it->second.memory, SPACE);
+            munmap(it->second.device, SPACE);
             open_devices.erase(it);
         }
     }

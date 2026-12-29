@@ -9,6 +9,7 @@
 #include "ggml-backend.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <ctime>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <sys/wait.h>
@@ -220,6 +222,25 @@ static int misuse() {
         waitpid(child, &status, 0);
         bad += status != 0;
         bad += check("in the parent, after the child", r.compute());
+    }
+    {
+        // Another thread that computes without a pause must not hold up a fork or a write.
+        Rig busy(c), other(c);
+        std::atomic<bool> stop{false};
+        std::thread computing([&] { while (!stop) ggml_backend_sched_graph_compute(busy.sched, busy.gf); });
+        double worst = 0;
+        for (int i = 0; i < 5; i++) {
+            const double t0 = now();
+            const pid_t child = fork();
+            if (child == 0) _exit(0);
+            waitpid(child, nullptr, 0);
+            ggml_backend_tensor_set(other.w, other.q.data(), 0, other.q.size());
+            worst = std::max(worst, now() - t0);
+        }
+        stop = true;
+        computing.join();
+        printf("%s a fork and a write beside a busy thread: at most %.0f ms\n", worst < 1 ? "ok  " : "FAIL", worst * 1e3);
+        bad += worst >= 1;
     }
     return bad;
 }

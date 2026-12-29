@@ -27,6 +27,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 extern "C" {
 extern const uint8_t ggml_xdna2_pdi[], ggml_xdna2_pdi_end[], ggml_xdna2_insts[], ggml_xdna2_insts_end[];
@@ -50,25 +51,49 @@ struct Stats {
 
 using dev_by_type_t = ggml_backend_dev_t (*)(enum ggml_backend_dev_type);
 
-// ggml_backend_dev_by_type, from whichever loaded library has it. A module links libggml-base only, and
-// ggml's loader drops one with an undefined symbol; the name of the library varies (libggml.so,
-// libggml.so.0, a program that links ggml in), and a Python host loads it RTLD_LOCAL.
+// ggml_backend_dev_by_type, from the loaded library that has it and uses the same libggml-base as this one. A
+// module links libggml-base only, and ggml's loader drops one with an undefined symbol; the name of the
+// library varies (libggml.so, libggml.so.0, a program that links ggml in), and a Python host loads it
+// RTLD_LOCAL, perhaps beside another ggml.
 dev_by_type_t find_dev_by_type() {
-    void * found = nullptr;
+    std::vector<std::string> loaded;
     dl_iterate_phdr([](dl_phdr_info * info, size_t, void * out) {
-        const char * name = info->dlpi_name;
-        void * h = dlopen(name != nullptr && *name != 0 ? name : nullptr, RTLD_LAZY | RTLD_NOLOAD);
-        if (h == nullptr) return 0;
+        static_cast<std::vector<std::string> *>(out)->emplace_back(info->dlpi_name != nullptr ? info->dlpi_name : "");
+        return 0;
+    }, &loaded);
+    // Not in the callback: it runs under a lock that a dlopen elsewhere takes in the other order.
+    for (const std::string & name : loaded) {
+        void * h = dlopen(name.empty() ? nullptr : name.c_str(), RTLD_LAZY | RTLD_NOLOAD);
+        if (h == nullptr) continue;
         void * f = dlsym(h, "ggml_backend_dev_by_type");
+        const bool ours = dlsym(h, "ggml_backend_dev_init") == reinterpret_cast<void *>(ggml_backend_dev_init);
         dlclose(h);
-        *static_cast<void **>(out) = f;
-        return f != nullptr ? 1 : 0;
-    }, &found);
-    return reinterpret_cast<dev_by_type_t>(found);
+        if (f != nullptr && ours) return reinterpret_cast<dev_by_type_t>(f);
+    }
+    return nullptr;
 }
 
+// Whoever waits is next: a thread that computes product after product would take a std::mutex again before a
+// waiter woke, and hold up a fork for as long as it computes.
+class FairMutex {
+public:
+    void lock() {
+        next_.lock();
+        mu_.lock();
+        next_.unlock();
+    }
+    void unlock() { mu_.unlock(); }
+    // Both, for a fork: the child must find neither held by a thread it does not have.
+    void lock_all() { next_.lock(), mu_.lock(); }
+    void unlock_all() { mu_.unlock(), next_.unlock(); }
+
+private:
+    std::mutex next_, mu_;
+};
+
 struct Weight {
-    size_t bytes;            // of the ggml weight, from its address
+    int64_t k, n;            // of the ggml weight
+    size_t bytes;            // it takes, from its address
     std::unique_ptr<Bo> bo;  // null: the NPU cannot have it, and its products are the CPU's
 };
 
@@ -77,7 +102,7 @@ struct Runtime {
     dev_by_type_t dev_by_type = find_dev_by_type();
     std::atomic<int> n_threads{int(std::max(1u, std::thread::hardware_concurrency() / 2))};  // of the CPU fallback
     std::atomic<bool> broken{false};
-    std::mutex mu;  // everything below: one program, one command at a time
+    FairMutex mu;  // everything below: one program, one command at a time
     std::unique_ptr<xdna2::Device> dev;
     std::unique_ptr<xdna2::Gemm> gemm;
     std::unique_ptr<Bo> a, c;
@@ -98,10 +123,10 @@ struct Runtime {
     }
     // Everything on the NPU, the open device included. The next product opens it again.
     void close() {
+        gemm.reset();  // first, as it stops a command that may still use the buffers
         weights.clear();
         a.reset();
         c.reset();
-        gemm.reset();
         dev.reset();
     }
     void open() {
@@ -117,13 +142,13 @@ struct Runtime {
 //
 // FORK. The driver ties an open device to the memory of the process that opened it. A child that uses the
 // one it inherited gets wrong results, destroys the parent's context, or hangs the NPU for the whole machine
-// until a reboot. So nothing is open across a fork: the parent closes everything first, and each process
+// until the driver is reset. So nothing is open across a fork: the parent closes everything first, and each process
 // opens its own at its next product.
 Runtime & runtime() {
     static Runtime & rt = *[] {
         static Runtime * made = new Runtime;
         if (made->unavailable.empty()) {
-            pthread_atfork([] { made->mu.lock(); made->close(); }, [] { made->mu.unlock(); }, [] { made->mu.unlock(); });
+            pthread_atfork([] { made->mu.lock_all(); made->close(); }, [] { made->mu.unlock_all(); }, [] { made->mu.unlock_all(); });
             if (getenv("GGML_XDNA2_STATS") != nullptr) atexit([] {
                 const Stats & s = made->stats;
                 fprintf(stderr, "ggml-xdna2: %llu products, %.1f GMAC, %llu given back to the CPU; ms: pack %.1f, NPU %.1f, copy %.1f, weights %.1f\n",
@@ -149,9 +174,10 @@ struct HostBuffer { void * data; size_t size; };
 
 ggml_backend_buffer_type_t xdna2_buffer_type();
 
-void forget(const void * begin, size_t size) {
+void forget(ggml_backend_buffer_t b, const void * begin, size_t size) {
+    if (b->usage != GGML_BACKEND_BUFFER_USAGE_WEIGHTS) return;  // nothing in it is ever packed
     Runtime & rt = runtime();
-    std::lock_guard<std::mutex> lock(rt.mu);
+    std::lock_guard<FairMutex> lock(rt.mu);
     const uint8_t * lo = static_cast<const uint8_t *>(begin);
     for (auto it = rt.weights.begin(); it != rt.weights.end();) {
         const uint8_t * p = static_cast<const uint8_t *>(it->first);
@@ -161,25 +187,25 @@ void forget(const void * begin, size_t size) {
 
 void buffer_free(ggml_backend_buffer_t b) {
     HostBuffer * h = static_cast<HostBuffer *>(b->context);
-    forget(h->data, h->size);
+    forget(b, h->data, h->size);
     ggml_aligned_free(h->data, h->size);
     delete h;
 }
 void * buffer_get_base(ggml_backend_buffer_t b) { return static_cast<HostBuffer *>(b->context)->data; }
-void buffer_memset_tensor(ggml_backend_buffer_t, ggml_tensor * t, uint8_t v, size_t off, size_t size) {
+void buffer_memset_tensor(ggml_backend_buffer_t b, ggml_tensor * t, uint8_t v, size_t off, size_t size) {
     std::memset(static_cast<uint8_t *>(t->data) + off, v, size);
-    forget(static_cast<uint8_t *>(t->data) + off, size);
+    forget(b, static_cast<uint8_t *>(t->data) + off, size);
 }
-void buffer_set_tensor(ggml_backend_buffer_t, ggml_tensor * t, const void * src, size_t off, size_t size) {
+void buffer_set_tensor(ggml_backend_buffer_t b, ggml_tensor * t, const void * src, size_t off, size_t size) {
     std::memcpy(static_cast<uint8_t *>(t->data) + off, src, size);
-    forget(static_cast<uint8_t *>(t->data) + off, size);
+    forget(b, static_cast<uint8_t *>(t->data) + off, size);
 }
 void buffer_get_tensor(ggml_backend_buffer_t, const ggml_tensor * t, void * dst, size_t off, size_t size) {
     std::memcpy(dst, static_cast<const uint8_t *>(t->data) + off, size);
 }
 void buffer_clear(ggml_backend_buffer_t b, uint8_t v) {
     HostBuffer * h = static_cast<HostBuffer *>(b->context);
-    forget(h->data, h->size);
+    forget(b, h->data, h->size);
     std::memset(h->data, v, h->size);
 }
 
@@ -246,9 +272,9 @@ Bo & grown(Runtime & rt, std::unique_ptr<Bo> & bo, size_t bytes) {
 // infinity, and memory can run out.
 Bo * packed_weight(Runtime & rt, const ggml_tensor * w, const xdna2::Shape & s) {
     const auto known = rt.weights.find(w->data);
-    if (known != rt.weights.end() && known->second.bytes == ggml_nbytes(w)) return known->second.bo.get();
+    if (known != rt.weights.end() && known->second.k == w->ne[0] && known->second.n == w->ne[1]) return known->second.bo.get();
     Weight & made = rt.weights[w->data];
-    made = {ggml_nbytes(w), nullptr};
+    made = {w->ne[0], w->ne[1], ggml_nbytes(w), nullptr};
     try {
         auto bo = std::make_unique<Bo>(*rt.dev, (s.weight_bytes() + 4095) / 4096 * 4096, xdna2::uapi::BO_SHARE);
         if (!xdna2::pack_weights_q8_0(static_cast<const uint8_t *>(w->data), w->ne[0], w->ne[1], bo->data())) return nullptr;
@@ -329,11 +355,11 @@ ggml_status compute_on_cpu(Runtime & rt, ggml_cgraph * cgraph, int i) {
 
 ggml_status backend_graph_compute(ggml_backend_t, ggml_cgraph * cgraph) {
     Runtime & rt = runtime();
-    std::lock_guard<std::mutex> lock(rt.mu);
     for (int i = 0; i < cgraph->n_nodes; i++) {
         ggml_tensor * node = cgraph->nodes[i];
         if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0 || ggml_op_is_empty(node->op)) continue;
         if (node->op != GGML_OP_MUL_MAT) GGML_ABORT("ggml-xdna2: unsupported op %s", ggml_op_desc(node));
+        std::lock_guard<FairMutex> lock(rt.mu);
         if (!rt.broken) {
             try {
                 if (mul_mat(rt, node)) continue;

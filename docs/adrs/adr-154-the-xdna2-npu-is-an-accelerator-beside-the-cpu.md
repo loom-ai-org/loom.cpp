@@ -42,7 +42,7 @@ into it with little loss. Its shape is free at run time in steps of 64 inputs an
    error sends every product from then on, with one warning.
 7. **Nothing is open across a fork.** The driver ties an open device to the memory of the process that opened
    it. A child that uses the one it inherited gets wrong results or hangs the NPU for the whole machine until
-   a reboot, and Python forks by default before 3.14. So a fork closes the device first, and each process opens
+   the driver is reset, and Python forks by default before 3.14. So a fork closes the device first, and each process opens
    its own at its next product. The price is that the weights are packed again.
 8. **It is off by default**: `-DLOOM_GGML_XDNA2=ON`, x86-64 Linux.
 
