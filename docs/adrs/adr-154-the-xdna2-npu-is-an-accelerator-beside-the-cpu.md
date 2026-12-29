@@ -53,15 +53,16 @@ writes on the GPU of the same chip.
 
 | device | time | CPU time | time, busy |
 |---|---|---|---|
-| CPU | 0.62-0.74 s | 2.5-2.9 s | 1.02 s |
-| XDNA2 + CPU | 0.30-0.31 s | 0.83 s | 0.47 s |
-| Vulkan (Radeon 890M) | 0.14-0.15 s | 0.05 s | 0.53 s |
+| CPU | 0.46-0.47 s | 1.8 s | 0.73-1.21 s |
+| XDNA2 + CPU | 0.29 s | 0.80 s | 0.37-0.40 s |
+| Vulkan (Radeon 890M) | 0.14 s | 0.04 s | 0.50 s |
 
 * The NPU is worth it over the CPU, and beside a GPU that has other work. An idle GPU is faster.
-* One product is 2-8x faster than on four cores. The model gains 2x, because the additions, norms and
+* One product is 2-6x faster than on four cores. The model gains 1.6x, because the additions, norms and
   convolutions between the products stay on the CPU.
 * BFP16 is less exact than the CPU's product: a relative error of 0.009 against 0.005 on random data.
   On 73 LibriSpeech clips Parakeet makes 44 errors in 1,150 words (3.83 %) on either, and 72 texts are identical.
+* The first product after a fork takes about 50 ms, because the device is opened and the weight is packed again.
 * Power was not measured.
 
 ## Alternatives considered
