@@ -170,12 +170,16 @@ double since(clk::time_point & t) {
 
 // ---- buffers: host memory that knows when the packed copies of its weights are stale ----
 
-struct HostBuffer { void * data; size_t size; };
+struct HostBuffer {
+    void * data;
+    size_t size;
+    std::atomic<bool> packed{false};  // something in it was, once
+};
 
 ggml_backend_buffer_type_t xdna2_buffer_type();
 
 void forget(ggml_backend_buffer_t b, const void * begin, size_t size) {
-    if (b->usage != GGML_BACKEND_BUFFER_USAGE_WEIGHTS) return;  // nothing in it is ever packed
+    if (!static_cast<HostBuffer *>(b->context)->packed) return;
     Runtime & rt = runtime();
     std::lock_guard<FairMutex> lock(rt.mu);
     const uint8_t * lo = static_cast<const uint8_t *>(begin);
@@ -227,7 +231,7 @@ const char * buft_get_name(ggml_backend_buffer_type_t) { return "XDNA2"; }
 ggml_backend_buffer_t buft_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
     void * p = ggml_aligned_malloc(size);
     if (p == nullptr) return nullptr;
-    return ggml_backend_buffer_init(buft, buffer_iface, new HostBuffer{p, size}, size);
+    return ggml_backend_buffer_init(buft, buffer_iface, new HostBuffer{p, size, {false}}, size);
 }
 size_t buft_get_alignment(ggml_backend_buffer_type_t) { return 64; }
 bool buft_is_host(ggml_backend_buffer_type_t) { return true; }
@@ -275,6 +279,7 @@ Bo * packed_weight(Runtime & rt, const ggml_tensor * w, const xdna2::Shape & s) 
     if (known != rt.weights.end() && known->second.k == w->ne[0] && known->second.n == w->ne[1]) return known->second.bo.get();
     Weight & made = rt.weights[w->data];
     made = {w->ne[0], w->ne[1], ggml_nbytes(w), nullptr};
+    static_cast<HostBuffer *>(w->buffer->context)->packed = true;
     try {
         auto bo = std::make_unique<Bo>(*rt.dev, (s.weight_bytes() + 4095) / 4096 * 4096, xdna2::uapi::BO_SHARE);
         if (!xdna2::pack_weights_q8_0(static_cast<const uint8_t *>(w->data), w->ne[0], w->ne[1], bo->data())) return nullptr;

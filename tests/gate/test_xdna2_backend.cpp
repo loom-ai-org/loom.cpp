@@ -188,6 +188,15 @@ static int misuse() {
         bad += check("after a write through a view", r.compute());
     }
     {
+        Rig r(c);
+        r.compute();
+        ggml_backend_buffer_set_usage(r.bw, GGML_BACKEND_BUFFER_USAGE_ANY);
+        std::mt19937 rng(7);
+        r.q = random_q8(c.k, c.n, rng);
+        ggml_backend_tensor_set(r.w, r.q.data(), 0, r.q.size());
+        bad += check("after a write to a buffer no longer marked as weights", r.compute());
+    }
+    {
         Rig r(c), clean(c);
         const uint16_t inf = 0x7c00;  // the scale of the first block
         ggml_backend_tensor_set(r.w, &inf, 0, 2);
