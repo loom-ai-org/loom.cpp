@@ -66,7 +66,8 @@ cost 183 splits against the monolithic export's 181 — measured, against the pr
 | Vulkan | verified, incl. on discrete NVIDIA hardware |
 | CUDA | verified on an RTX 5090; both device-parity gates pass against `CUDA0` and **ran** rather than skipped |
 | Metal | verified on an M1 Pro ([§5](#5-metal-p411--shipped-2026-08-31-run-on-an-apple-m1-pro), [§6](#6-gpu-correctness-f32-matmul-precision-the-metal-norm-the-cuda-mat-vec-stride-2026-10-08)) |
-| NPU | open; no NPU registers as a `ggml` device type the engine can resolve |
+| NPU | `"npu"` resolves to nothing, because no NPU registers as a `ggml` device type of its own; the one below is picked by `"auto"` or by name |
+| ggml-xdna2 (AMD XDNA 2 NPU: Strix, Strix Halo, Krackan) | in tree and opt-in (`LOOM_GGML_XDNA2`), beside the CPU; 2x the CPU alone on Parakeet-TDT v3 Q8_0 ([ADR-154](../adrs/adr-154-the-xdna2-npu-is-an-accelerator-beside-the-cpu.md)) |
 | Vulkan on V3D (Raspberry Pi 4) | correct and opt-in (`GGML_VK_VISIBLE_DEVICES`); 79-122x slower than the A72s ([§7](#7-p443-v3dv-on-the-raspberry-pi-4-2026-10-28)) |
 | ggml-vc4 (Pi Zero / Pi 1-3 QPUs) | in tree, beside the CPU under `"auto"` on a board booted without `vc4-kms-v3d`; 1.06-3.37x the CPU alone on the Pi Zero W ([§8](#8-p444-p447-ggml-vc4-the-pi-zeros-qpus-beside-the-cpu-2026-10-28-to-30)) |
 

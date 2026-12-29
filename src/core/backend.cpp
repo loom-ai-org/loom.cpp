@@ -87,12 +87,15 @@ bool& default_swept() {
 #ifdef LOOM_GGML_VC4_LINKED
 extern "C" ggml_backend_reg_t ggml_backend_vc4_reg(void);
 #endif
+#ifdef LOOM_GGML_XDNA2_LINKED
+extern "C" ggml_backend_reg_t ggml_backend_xdna2_reg(void);
+#endif
 
 void load_loom_backends_from(const std::string& dir) {
 #if defined(GGML_BACKEND_DL) && defined(__linux__)
     // A file that is not there is skipped silently rather than handed to ggml_backend_load, which
-    // logs an error for every path it cannot open -- and on every machine but a Pi Zero, none is.
-    for (const char* name : {"vc4"}) {
+    // logs an error for every path it cannot open -- and most builds ship neither.
+    for (const char* name : {"vc4", "xdna2"}) {
         const std::string path = dir + "/libggml-" + name + ".so";
         if (access(path.c_str(), R_OK) == 0) ggml_backend_load(path.c_str());
     }
@@ -104,6 +107,9 @@ void load_loom_backends_from(const std::string& dir) {
 void load_loom_backends_default() {
 #ifdef LOOM_GGML_VC4_LINKED
     ggml_backend_register(ggml_backend_vc4_reg());
+#endif
+#ifdef LOOM_GGML_XDNA2_LINKED
+    ggml_backend_register(ggml_backend_xdna2_reg());
 #endif
 #if defined(GGML_BACKEND_DL) && defined(__linux__)
     char exe[4096];

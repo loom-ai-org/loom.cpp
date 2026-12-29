@@ -84,6 +84,23 @@ differently per backend and the file on disk keeps saying what the model does. E
 carries a CPU backend behind it for whatever is left. The CLI prints where each module actually ran;
 `ctest -L gate -R device_parity` checks that a device gets the same answer as the CPU.
 
+## Running on an AMD NPU
+
+For Ryzen AI processors with an XDNA 2 NPU (Strix, Strix Halo, Krackan), on x86-64 Linux:
+
+```sh
+cmake -B build -DLOOM_GGML_XDNA2=ON
+cmake --build build -j"$(nproc)"
+
+build/tools/loom_cli/loom_cli --device XDNA2 --model model-q8_0.gguf --wav audio.wav
+```
+
+The NPU runs the large products of Q8_0 weights and the CPU runs the rest, so the model must be a Q8_0 one.
+It needs shared libraries, which is the default: a fully static build finds no NPU.
+Your user needs read and write access to `/dev/accel/accel0` (the `render` group on most distributions).
+`GGML_XDNA2_STATS=1` prints what the NPU did when the program ends
+([ADR-154](adrs/adr-154-the-xdna2-npu-is-an-accelerator-beside-the-cpu.md)).
+
 ## Testing
 
 Two classes of test, and a test's own directory is which class it is in.
