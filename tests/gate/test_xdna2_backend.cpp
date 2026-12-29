@@ -18,9 +18,13 @@
 #include <string>
 #include <vector>
 
+#include <sys/wait.h>
+#include <unistd.h>
+
 static double now() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return double(t.tv_sec) + double(t.tv_nsec) * 1e-9; }
 
 static ggml_backend_t g_npu, g_cpu;
+static int g_reps = 12;
 
 struct Case { int64_t k, n, rows; bool on_npu; bool infinite = false; };
 
@@ -87,10 +91,10 @@ static int run(const Case & c) {
         for (int pass = 0; pass < 2; pass++) {  // the second with other weights at the same address
             const std::vector<uint8_t> q = random_q8(c.k, c.n, rng);
             ggml_backend_tensor_set(w, q.data(), 0, q.size());
-            for (int rep = 0; rep < 12; rep++) {
+            for (int rep = 0; rep < g_reps; rep++) {
                 const double t0 = now();
                 if (ggml_backend_sched_graph_compute(sched, gf) != GGML_STATUS_SUCCESS) bad++;
-                if (rep > 1) best[arm] = std::min(best[arm], now() - t0);
+                if (rep > 1 || g_reps == 1) best[arm] = std::min(best[arm], now() - t0);
             }
             ggml_backend_tensor_get(out, res.data(), 0, ggml_nbytes(out));
             err[arm][pass] = error(res, q, xv, c);
@@ -112,7 +116,116 @@ static int run(const Case & c) {
     return bad;
 }
 
-// With "k n rows" as arguments, times that one product instead (GGML_XDNA2_MIN_MMACS=0 to force it).
+// What a caller may do between or around products, each held to the same bounds as above.
+struct Rig {
+    ggml_context * cw, * cx, * cg;
+    ggml_tensor * w, * x, * out;
+    ggml_backend_buffer_t bw, bx;
+    ggml_backend_sched_t sched;
+    ggml_cgraph * gf;
+    std::vector<uint8_t> q;
+    std::vector<float> xv, res;
+    Case c;
+
+    // `permuted`: the rows are the third dimension of a contiguous view whose nb[1] is not a row.
+    explicit Rig(const Case & c_, bool permuted = false) : c(c_) {
+        ggml_init_params p = {16 * ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true};
+        cw = ggml_init(p), cx = ggml_init(p), cg = ggml_init(p);
+        w = ggml_new_tensor_2d(cw, GGML_TYPE_Q8_0, c.k, c.n), x = ggml_new_tensor_2d(cx, GGML_TYPE_F32, c.k, c.rows);
+        out = ggml_mul_mat(cg, w, permuted ? ggml_permute(cg, x, 0, 2, 1, 3) : x);
+        bw = ggml_backend_alloc_ctx_tensors(cw, g_npu), bx = ggml_backend_alloc_ctx_tensors(cx, g_cpu);
+        ggml_backend_buffer_set_usage(bw, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+        std::mt19937 rng(5);
+        std::normal_distribution<float> d;
+        xv.resize(size_t(c.k * c.rows)), res.resize(size_t(c.n * c.rows));
+        for (auto & v : xv) v = d(rng);
+        ggml_backend_tensor_set(x, xv.data(), 0, ggml_nbytes(x));
+        q = random_q8(c.k, c.n, rng);
+        ggml_backend_tensor_set(w, q.data(), 0, q.size());
+        gf = ggml_new_graph(cg);
+        ggml_build_forward_expand(gf, out);
+        ggml_backend_t both[2] = {g_npu, g_cpu};
+        sched = ggml_backend_sched_new(both, nullptr, 2, 64, false, true);
+        ggml_backend_sched_alloc_graph(sched, gf);
+    }
+    ~Rig() {
+        ggml_backend_sched_free(sched);
+        ggml_backend_buffer_free(bw), ggml_backend_buffer_free(bx);
+        ggml_free(cw), ggml_free(cx), ggml_free(cg);
+    }
+    double compute() {
+        if (ggml_backend_sched_graph_compute(sched, gf) != GGML_STATUS_SUCCESS) return 1e9;
+        ggml_backend_tensor_get(out, res.data(), 0, ggml_nbytes(out));
+        return error(res, q, xv, c);
+    }
+};
+
+static int check(const char * what, double e, bool on_npu = true) {
+    const bool ok = e < 0.012 && (e > 0.007) == on_npu;
+    printf("%s %s: error %.4f\n", ok ? "ok  " : "FAIL", what, e);
+    return !ok;
+}
+
+static int misuse() {
+    const Case c{1024, 1024, 138, true};
+    int bad = 0;
+    {
+        Rig r(c, true);
+        bad += check("rows in the third dimension", r.compute());
+    }
+    {
+        Rig r(c);
+        bad += check("before a write through a view", r.compute());
+        const size_t half = r.q.size() / 2;
+        ggml_tensor * v = ggml_view_2d(r.cw, r.w, c.k, c.n / 2, r.w->nb[1], half);
+        ggml_backend_view_init(v);
+        std::mt19937 rng(6);
+        const std::vector<uint8_t> q = random_q8(c.k, c.n / 2, rng);
+        ggml_backend_tensor_set(v, q.data(), 0, q.size());
+        std::copy(q.begin(), q.end(), r.q.begin() + std::ptrdiff_t(half));
+        bad += check("after a write through a view", r.compute());
+    }
+    {
+        Rig r(c), clean(c);
+        const uint16_t inf = 0x7c00;  // the scale of the first block
+        ggml_backend_tensor_set(r.w, &inf, 0, 2);
+        r.compute();
+        bad += check("another weight, after one that is not finite", clean.compute());
+        ggml_backend_tensor_set(r.w, r.q.data(), 0, r.q.size());
+        bad += check("the same weight, finite again", r.compute());
+    }
+    {
+        // A weight with no buffer when the scheduler asks lands in the CPU's, which reports no writes.
+        ggml_init_params p = {8 * ggml_tensor_overhead(), nullptr, true};
+        ggml_context * ctx = ggml_init(p);
+        ggml_tensor * op = ggml_mul_mat(ctx, ggml_new_tensor_2d(ctx, GGML_TYPE_Q8_0, c.k, c.n), ggml_new_tensor_2d(ctx, GGML_TYPE_F32, c.k, c.rows));
+        const bool taken = ggml_backend_supports_op(g_npu, op);
+        printf("%s a weight with no buffer is %s\n", taken ? "FAIL" : "ok  ", taken ? "taken" : "left to the CPU");
+        bad += taken;
+        ggml_free(ctx);
+    }
+    {
+        Rig r(c);
+        bad += check("before a fork", r.compute());
+        fflush(stdout);
+        const pid_t child = fork();
+        if (child == 0) {
+            alarm(60);
+            const int failed = check("in the child", r.compute());
+            fflush(stdout);
+            _exit(failed);
+        }
+        bad += check("in the parent, beside the child", r.compute());
+        int status = -1;
+        waitpid(child, &status, 0);
+        bad += status != 0;
+        bad += check("in the parent, after the child", r.compute());
+    }
+    return bad;
+}
+
+// With "hermetic" as the argument, for a machine with no NPU: tests/support/xdna2_fake_driver.cpp preloaded,
+// each product once, and a command that times out at the end. With "k n rows", times that one product instead (GGML_XDNA2_MIN_MMACS=0 to force it).
 int main(int argc, char ** argv) {
     loom::Device probe = loom::Device::open("cpu");  // runs loom's backend sweep
     if (ggml_backend_reg_by_name("XDNA2") == nullptr) {
@@ -127,6 +240,23 @@ int main(int argc, char ** argv) {
         ggml_backend_dev_backend_reg(ggml_backend_get_device(g_cpu)), "ggml_backend_set_n_threads"));
     if (set_threads != nullptr) set_threads(g_cpu, 4);
     int bad = 0;
+    if (argc == 2 && std::string(argv[1]) == "hermetic") {
+        g_reps = 1;
+        for (const Case & c : {Case{1024, 1024, 138, true}, Case{672, 1000, 97, true}, Case{64, 512, 2500, true}, Case{1024, 1024, 138, true, true},
+                               Case{1024, 1024, 1, false}})
+            bad += run(c);
+        bad += misuse();
+        Rig r({1024, 1024, 138, true});
+        bad += check("before a timeout", r.compute());
+        setenv("XDNA2_FAKE_FAIL", "1", 1);
+        bad += check("in a timeout", r.compute(), false);
+        bad += check("after it", r.compute(), false);
+        const bool taken = ggml_backend_supports_op(g_npu, r.out);
+        printf("%s after a timeout products are %s\n", taken ? "FAIL" : "ok  ", taken ? "still taken" : "left to the CPU");
+        bad += taken;
+        printf("%d failures\n", bad);
+        return bad != 0;
+    }
     if (argc == 4) return run({atoll(argv[1]), atoll(argv[2]), atoll(argv[3]), true});
     for (const Case & c : {Case{1024, 4096, 138, true}, Case{4096, 1024, 138, true}, Case{1024, 1024, 138, true}, Case{1024, 1024, 375, true},
                            Case{1024, 4096, 2500, true},  // more rows than one command takes
@@ -134,6 +264,7 @@ int main(int argc, char ** argv) {
                            Case{1024, 1024, 138, true, true},
                            Case{1024, 1024, 1, false}, Case{64, 512, 64, false}, Case{4096, 64, 512, false}})
         bad += run(c);
+    bad += misuse();
     ggml_backend_free(g_npu);
     ggml_backend_free(g_cpu);
     printf("%d failures\n", bad);

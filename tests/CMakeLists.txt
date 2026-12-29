@@ -2349,7 +2349,8 @@ foreach(loom_test IN LISTS loom_all_tests)
 endforeach()
 
 # ggml-xdna2, the AMD XDNA 2 NPU backend. The packing is hermetic: the AVX-512 packers against the scalar
-# ones byte for byte, and both against the values they encode. The backend test needs the NPU (77 without).
+# ones byte for byte, and both against the values they encode. The backend test needs the NPU (77 without);
+# test_xdna2_backend_fake is the same test over a stand-in for the driver that does the NPU's arithmetic.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     add_executable(test_xdna2_pack ci/test_xdna2_pack.cpp)
     target_include_directories(test_xdna2_pack PRIVATE ${PROJECT_SOURCE_DIR}/backends/ggml-xdna2)
@@ -2362,6 +2363,11 @@ if(LOOM_GGML_XDNA2)
     target_link_libraries(test_xdna2_backend PRIVATE loom::engine)
     add_test(NAME test_xdna2_backend COMMAND test_xdna2_backend)
     set_tests_properties(test_xdna2_backend PROPERTIES LABELS gate SKIP_RETURN_CODE 77)
+    add_library(xdna2_fake_driver MODULE support/xdna2_fake_driver.cpp)
+    target_include_directories(xdna2_fake_driver PRIVATE ${PROJECT_SOURCE_DIR}/backends/ggml-xdna2)
+    target_link_libraries(xdna2_fake_driver PRIVATE ggml-base ${CMAKE_DL_LIBS})
+    add_test(NAME test_xdna2_backend_fake COMMAND test_xdna2_backend hermetic)
+    set_tests_properties(test_xdna2_backend_fake PROPERTIES LABELS ci TIMEOUT 120 ENVIRONMENT "LD_PRELOAD=$<TARGET_FILE:xdna2_fake_driver>")
     if(GGML_BACKEND_DL)
         add_test(NAME test_xdna2_module_symbols
                  COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DMODULE=$<TARGET_FILE:ggml-xdna2> -DBASE=$<TARGET_FILE:ggml-base>

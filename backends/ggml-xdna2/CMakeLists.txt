@@ -12,6 +12,9 @@ if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 endif()
 
+# ggml_add_backend_library names a shared library after these, which are set in ggml's own directory only.
+get_directory_property(GGML_VERSION DIRECTORY ${ggml_SOURCE_DIR} DEFINITION GGML_VERSION)
+get_directory_property(GGML_VERSION_MAJOR DIRECTORY ${ggml_SOURCE_DIR} DEFINITION GGML_VERSION_MAJOR)
 ggml_add_backend_library(ggml-xdna2 ggml-xdna2.cpp)
 target_include_directories(ggml-xdna2 PRIVATE ${ggml_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(ggml-xdna2 PRIVATE XDNA2_KERNEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/kernels")

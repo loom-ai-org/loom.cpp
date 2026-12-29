@@ -982,7 +982,7 @@ would have integrated F5-TTS **unguided**). And every publish is a fresh export 
   *Context: [ADR-089](../adrs/adr-089-v3dv-is-correct-and-opt-in.md), [Epic-04 §7](../epics/epic-04-backends-and-accelerators.md#7-p443-v3dv-on-the-raspberry-pi-4-2026-10-28)*
 * [ ] **`ggml-xdna2` in the wheels.** The backend is opt-in and in no wheel. Before it is: power beside the
   CPU's, a second chip (Strix Halo or Krackan), and the 0.2 s the CPU still spends between the NPU's products.
-  *Context: [ADR-150](../adrs/adr-150-the-xdna2-npu-is-an-accelerator-beside-the-cpu.md)*
+  *Context: [ADR-154](../adrs/adr-154-the-xdna2-npu-is-an-accelerator-beside-the-cpu.md)*
 * [ ] **Other NPUs.** Open, and the shape of the problem is known: no NPU registers as a `ggml` device type
   the engine can resolve, so `"npu"` throws by design. CoreML (the Neural Engine, which Metal is not)
   and RKNPU2 are out of tree and cost more, licence check included. *Context:

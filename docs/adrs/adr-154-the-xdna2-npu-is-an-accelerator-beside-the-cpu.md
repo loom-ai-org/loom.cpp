@@ -6,7 +6,7 @@ domain: backends
 tags: [xdna2, npu, aie2p, amd, ryzen-ai, accel, bfp16, device-selection]
 ---
 
-# ADR-150: The XDNA 2 NPU Is an Accelerator Beside the CPU
+# ADR-154: The XDNA 2 NPU Is an Accelerator Beside the CPU
 
 Serves [Epic-04](../epics/epic-04-backends-and-accelerators.md). Code: `backends/ggml-xdna2/`. It follows
 [ADR-090](adr-090-the-pi-zero-qpus-are-an-accelerator-beside-the-cpu.md), which settled the same questions for
@@ -34,11 +34,17 @@ into it with little loss. Its shape is free at run time in steps of 64 inputs an
    XRT, and nothing to install to build or to run.
 4. **The program is a prebuilt binary in the repository** (193 KB, `kernels/`), embedded in the library. Its
    origin and hashes are in `kernels/README.md`.
-5. **A weight is packed on first use and kept** until its buffer is freed or rewritten. The buffer type exists
-   to know when that is. A model's Q8_0 matrices are then in memory twice.
-6. **What the NPU cannot do goes to the CPU**, in the same call. A NaN or infinite activation sends that one
-   product. A driver error sends every product from then on, with one warning.
-7. **It is off by default**: `-DLOOM_GGML_XDNA2=ON`, x86-64 Linux.
+5. **A weight is packed on first use and kept** until its buffer is freed or written. The buffer type exists
+   to know when that is, so only a leaf in one of its buffers, marked as weights, is taken. A graph that writes
+   to a weight is not seen. A model's Q8_0 matrices are then in memory twice.
+6. **What the NPU cannot do goes to the CPU**, in the same call and with the host's thread count. A NaN or
+   infinite activation sends that one product, a weight BFP16 cannot hold sends its own products. A driver
+   error sends every product from then on, with one warning.
+7. **Nothing is open across a fork.** The driver ties an open device to the memory of the process that opened
+   it. A child that uses the one it inherited gets wrong results or hangs the NPU for the whole machine until
+   a reboot, and Python forks by default before 3.14. So a fork closes the device first, and each process opens
+   its own at its next product. The price is that the weights are packed again.
+8. **It is off by default**: `-DLOOM_GGML_XDNA2=ON`, x86-64 Linux.
 
 ## Consequences
 
